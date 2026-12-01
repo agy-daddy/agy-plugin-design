@@ -371,7 +371,11 @@ async function activate(host, options = {}) {
           }
           // Hot-upgrade stale agy-plugin-design instance
           await httpRequestJson(targetPort, 'POST', '/api/shutdown', {}, 1200);
-          await sleep(150);
+          // 旧实例需先停编辑器再释放端口，固定 150ms 不够时新进程会 EADDRINUSE 并被误报为端口被第三方占用。
+          const releaseDeadline = Date.now() + 2000;
+          do {
+            await sleep(100);
+          } while (Date.now() < releaseDeadline && (await probeGalleryHealth(targetPort, 200)).alive);
         } else {
           // Port is occupied by a third-party process (e.g. Orca or user app). Never force-kill it!
           return {
@@ -409,6 +413,8 @@ async function activate(host, options = {}) {
       galleryChild = child;
       galleryChildPort = targetPort;
 
+      // stdout 不读会在管道写满后阻塞子进程，持续排空即可。
+      child.stdout?.resume();
       child.stderr?.on('data', (chunk) => {
         if (stderrBuf.length < 2048) stderrBuf += String(chunk);
       });
