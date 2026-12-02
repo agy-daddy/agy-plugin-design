@@ -1,0 +1,59 @@
+name: Plugin CI
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*.*.*'
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Verify & Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+          - windows-latest
+    defaults:
+      run:
+        working-directory: agy-plugin-design
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v4
+        with:
+          path: agy-plugin-design
+
+      # MockHostHarness 用例与 host manifest 校验依赖 agy-daddy-host；不检出时这 4 个用例会被跳过。
+      - name: Checkout agy-daddy host
+        uses: actions/checkout@v4
+        with:
+          repository: agy-daddy/agy-daddy
+          path: agy-daddy
+
+      - name: Setup Node.js 22.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+
+      - name: Verify manifest, locales, gates and vendor integrity
+        run: node scripts/verify.js
+        env:
+          AGY_DADDY_HOST_DIR: ${{ github.workspace }}/agy-daddy/agy-daddy-host
+
+      - name: Run tests
+        run: npm test
+        env:
+          AGY_DADDY_HOST_DIR: ${{ github.workspace }}/agy-daddy/agy-daddy-host
