@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const __metaFilename = fileURLToPath(import.meta.url);
 const __defaultPluginRoot = path.dirname(path.dirname(__metaFilename));
-export const PLUGIN_ID = 'hubo1989.design';
+export const PLUGIN_ID = 'agy-daddy.design';
 
 function isTestMode() {
   return process.env.AGY_DADDY_TEST_MODE === '1'

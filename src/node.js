@@ -17,7 +17,8 @@ const {
   t: tr
 } = require('./i18n');
 
-const PLUGIN_ID = 'hubo1989.design';
+const PLUGIN_ID = 'agy-daddy.design';
+const LEGACY_PLUGIN_ID = 'hubo1989.design';
 const APP_MARKER = 'agy-plugin-design';
 const DEFAULT_PORT = 3481;
 const STARTUP_TIMEOUT_MS = 8000;
@@ -193,6 +194,21 @@ function isPidAlive(pid) {
   }
 }
 
+// v0.2.0 插件 ID 由 hubo1989.design 更名为 agy-daddy.design，宿主按 ID 分配 plugins-data 目录；
+// 新目录尚无项目库数据时，从同级旧目录复制一次（不删旧目录，便于回退）。
+function migrateLegacyDesignHome(pluginDataDir) {
+  if (path.basename(pluginDataDir) !== PLUGIN_ID) return { migrated: false, reason: 'custom-dir' };
+  const legacyHome = path.join(path.dirname(pluginDataDir), LEGACY_PLUGIN_ID, 'baoyu-design');
+  const nextHome = path.join(pluginDataDir, 'baoyu-design');
+  if (fs.existsSync(nextHome)) return { migrated: false, reason: 'target-exists' };
+  if (!fs.existsSync(legacyHome)) return { migrated: false, reason: 'no-legacy' };
+  fs.mkdirSync(pluginDataDir, { recursive: true });
+  const staging = `${nextHome}.${process.pid}.migrating`;
+  fs.cpSync(legacyHome, staging, { recursive: true, preserveTimestamps: true });
+  fs.renameSync(staging, nextHome);
+  return { migrated: true, from: legacyHome, to: nextHome };
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -209,6 +225,10 @@ async function activate(host, options = {}) {
   const pluginDataDir = host?.storage?.dir
     ? path.resolve(host.storage.dir)
     : path.join(getAgyStateDir(), 'plugins-data', PLUGIN_ID);
+
+  if (!process.env.AGY_DESIGN_HOME?.trim()) {
+    try { migrateLegacyDesignHome(pluginDataDir); } catch {}
+  }
 
   const resolveDesignHome = () => {
     const envHome = process.env.AGY_DESIGN_HOME?.trim();
@@ -834,5 +854,6 @@ module.exports = {
   deactivate,
   normalizeSettings,
   probeGalleryHealth,
-  computeGalleryBuildId
+  computeGalleryBuildId,
+  migrateLegacyDesignHome
 };

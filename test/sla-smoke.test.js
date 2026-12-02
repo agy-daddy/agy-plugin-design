@@ -81,7 +81,7 @@ test('AC-6 & AC-7: <=100ms click feedback, 500ms 3-click dedup, failure instant 
   try {
     const { port: bridgePort } = await harness.bridge.start(0);
     harness.rendererHost.configure({ bridgePort, hostToken: harness.bridge.hostToken });
-    await harness.updatePluginSettings('hubo1989.design', { port, prewarmOnStartup: false });
+    await harness.updatePluginSettings('agy-daddy.design', { port, prewarmOnStartup: false });
 
     await harness.loadAndRunPlugin(PLUGIN_ROOT, {
       trustLevel: 'T1',
@@ -99,7 +99,7 @@ test('AC-6 & AC-7: <=100ms click feedback, 500ms 3-click dedup, failure instant 
     };
 
     const hostEl = harness.mockDoc.getElementById('agy-daddy-host');
-    const unitSlot = hostEl.shadowRoot.querySelector('[data-agy-slot="unit:hubo1989.design:design"]');
+    const unitSlot = hostEl.shadowRoot.querySelector('[data-agy-slot="unit:agy-daddy.design:design"]');
     assert.ok(unitSlot);
 
     // 1. Cold open + 3 rapid clicks within 500ms (0ms, 100ms, 250ms)
@@ -192,8 +192,8 @@ test('AC-6 & AC-7: <=100ms click feedback, 500ms 3-click dedup, failure instant 
       }
     }));
 
-    await harness.unloadPlugin('hubo1989.design');
-    harness.assertCleanDispose('hubo1989.design');
+    await harness.unloadPlugin('agy-daddy.design');
+    harness.assertCleanDispose('agy-daddy.design');
   } finally {
     await harness.cleanup();
     if (prevHome === undefined) delete process.env.AGY_DESIGN_HOME; else process.env.AGY_DESIGN_HOME = prevHome;

@@ -297,7 +297,7 @@ test('AC-14 & AC-15: abnormal state barriers (no workspace, remote URI, plugin d
   try {
     const { port: bridgePort } = await harness.bridge.start(0);
     harness.rendererHost.configure({ bridgePort, hostToken: harness.bridge.hostToken });
-    await harness.updatePluginSettings('hubo1989.design', { port: blockedPort, prewarmOnStartup: false });
+    await harness.updatePluginSettings('agy-daddy.design', { port: blockedPort, prewarmOnStartup: false });
 
     const loaded = await harness.loadAndRunPlugin(PLUGIN_ROOT, {
       trustLevel: 'T1',
@@ -334,7 +334,7 @@ test('AC-14 & AC-15: abnormal state barriers (no workspace, remote URI, plugin d
 
     // Verify renderer shows error card with port settings button on click
     const hostEl = harness.mockDoc.getElementById('agy-daddy-host');
-    const unitSlot = hostEl.shadowRoot.querySelector('[data-agy-slot="unit:hubo1989.design:design"]');
+    const unitSlot = hostEl.shadowRoot.querySelector('[data-agy-slot="unit:agy-daddy.design:design"]');
     unitSlot.click();
     await new Promise((r) => setTimeout(r, 120));
     const errCard = hostEl.shadowRoot.querySelector('#agy-design-workbench .agy-design-error-card');
@@ -342,8 +342,8 @@ test('AC-14 & AC-15: abnormal state barriers (no workspace, remote URI, plugin d
     assert.equal(errCard.getAttribute('data-error-code'), 'PORT_OCCUPIED_BY_OTHER');
 
     // AC-15: Full clean dispose verification
-    await harness.unloadPlugin('hubo1989.design');
-    harness.assertCleanDispose('hubo1989.design');
+    await harness.unloadPlugin('agy-daddy.design');
+    harness.assertCleanDispose('agy-daddy.design');
   } finally {
     await harness.cleanup();
     await new Promise((r) => thirdParty.close(r));

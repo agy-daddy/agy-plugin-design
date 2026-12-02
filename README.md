@@ -14,7 +14,7 @@
 
 > **前置条件**：请先在电脑上安装 **Google Antigravity** 桌面客户端，并已完成 **Agy-Daddy 底座**安装（若尚未安装，可先按 [Agy-Daddy 安装说明](https://github.com/agy-daddy/agy-daddy#download--installation) 启动 `Agy-Daddy Launcher`）。
 >
-> **私有仓库提示**：若 `hubo1989/agy-plugin-design` 尚未转为公开仓库，使用公开 HTTPS 注册表短名安装前请先确认仓库已公开，或使用下文「本地目录软链 / SSH 克隆」方式安装。
+> **从旧 ID 升级**：v0.2.0 起插件 ID 由 `hubo1989.design` 更名为 `agy-daddy.design`（仓库已迁至 `agy-daddy/agy-plugin-design`）。安装新 ID 后首次启动会自动把旧数据目录 `plugins-data/hubo1989.design` 中的项目索引、回收站与缩略图复制到新目录（旧目录保留不删）；确认无误后可在插件管理中卸载旧的 `hubo1989.design`。
 
 ### 第一步：安装插件并完成首次权限确认
 
@@ -25,10 +25,10 @@
 1. **在哪操作**：打开 **Google Antigravity** 桌面应用窗口。
 2. **怎么打开**：点击窗口顶部栏的 **「Agy-Daddy 设置」**（或系统菜单栏托盘中的 Agy-Daddy 图标 → **「打开设置中心」**），在弹窗顶部切换到 **「插件管理」** 标签页。
 3. **操作步骤**：
-   - 在页面下方的插件市场目录中找到 **Agy Design Studio**（`hubo1989.design`），点击 **「安装」**；或在顶部安装输入框中输入 `design`（仓库公开后可用）或本地插件目录路径 `local:<您的 agy-plugin-design 文件夹完整路径>` 后点击 **「安装插件」**。
+   - 在页面下方的插件市场目录中找到 **Agy Design Studio**（`agy-daddy.design`），点击 **「安装」**；或在顶部安装输入框中输入 `design`（仓库公开后可用）或本地插件目录路径 `local:<您的 agy-plugin-design 文件夹完整路径>` 后点击 **「安装插件」**。
    - 页面弹出 **权限确认提示卡**（列出 `process:spawn`、`fs:user-files`、`net:listen`）时，点击 **「授权并安装」**。
 4. **预期看到什么 / 看到什么算成功**：
-   - **「已安装插件」** 列表中出现 **Agy Design Studio（`hubo1989.design`）**，状态徽章显示 **社区已审（T1）**，且右侧开关处于 **开启** 状态。
+   - **「已安装插件」** 列表中出现 **Agy Design Studio（`agy-daddy.design`）**，状态徽章显示 **社区已审（T1）**，且右侧开关处于 **开启** 状态。
    - Antigravity 窗口顶部栏右侧出现带有层叠图标的 **Design** 按钮。
 
 #### 方式 B：在系统终端中一键安装
@@ -51,7 +51,7 @@
    {
      "ok": true,
      "plugin": {
-       "id": "hubo1989.design",
+       "id": "agy-daddy.design",
        "version": "0.2.0",
        "enabled": true
      }
@@ -125,7 +125,7 @@
 | 维度 | `orca-plugin-design` | `agy-plugin-design` |
 |---|---|---|
 | Gallery 服务端口 | `127.0.0.1:3480` | `127.0.0.1:3481`（可在插件设置修改） |
-| 应用数据目录 | `<orcaUserData>/baoyu-design`（`ORCA_DESIGN_HOME`） | `<AgyStateDir>/plugins-data/hubo1989.design/baoyu-design`（`AGY_DESIGN_HOME`） |
+| 应用数据目录 | `<orcaUserData>/baoyu-design`（`ORCA_DESIGN_HOME`） | `<AgyStateDir>/plugins-data/agy-daddy.design/baoyu-design`（`AGY_DESIGN_HOME`） |
 | 状态快照文件 | `prototype-studio-state.json`（`ORCA_STATE_FILE`） | `<pluginDataDir>/runtime-state.json`（`AGY_DESIGN_STATE_FILE`） |
 | 工作区作品目录 | `<workspace>/.design/<name>/` | `<workspace>/.design/<name>/`（100% 双向互通） |
 
