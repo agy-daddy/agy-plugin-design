@@ -14,7 +14,7 @@
 
 > **前置条件**：请先在电脑上安装 **Google Antigravity** 桌面客户端，并已完成 **Agy-Daddy 底座**安装（若尚未安装，可先按 [Agy-Daddy 安装说明](https://github.com/agy-daddy/agy-daddy#download--installation) 启动 `Agy-Daddy Launcher`）。
 >
-> **从旧 ID 升级**：v0.2.0 起插件 ID 由 `hubo1989.design` 更名为 `agy-daddy.design`（仓库已迁至 `agy-daddy/agy-plugin-design`）。安装新 ID 后首次启动会自动把旧数据目录 `plugins-data/hubo1989.design` 中的项目索引、回收站与缩略图复制到新目录（旧目录保留不删）；确认无误后可在插件管理中卸载旧的 `hubo1989.design`。
+> **从旧 ID 升级**：v0.2.0 起插件 ID 由 `hubo1989.design` 更名为 `agy-daddy.design`（仓库已迁至 `agy-daddy/agy-plugin-design`）。安装新 ID 后首次启动会自动把旧数据目录 `plugins-data/hubo1989.design` 中的插件设置、项目索引、回收站与缩略图复制到新目录（旧目录保留不删）；确认无误后可在插件管理中卸载旧的 `hubo1989.design`。
 
 ### 第一步：安装插件并完成首次权限确认
 

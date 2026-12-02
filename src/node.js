@@ -198,7 +198,15 @@ function isPidAlive(pid) {
 // 新目录尚无项目库数据时，从同级旧目录复制一次（不删旧目录，便于回退）。
 function migrateLegacyDesignHome(pluginDataDir) {
   if (path.basename(pluginDataDir) !== PLUGIN_ID) return { migrated: false, reason: 'custom-dir' };
-  const legacyHome = path.join(path.dirname(pluginDataDir), LEGACY_PLUGIN_ID, 'baoyu-design');
+  const legacyDir = path.join(path.dirname(pluginDataDir), LEGACY_PLUGIN_ID);
+  // 宿主把插件设置存在 plugins-data/<id>/settings.json，且每次 get 都读盘，先于 activate 读取设置前补齐即可生效。
+  const legacySettings = path.join(legacyDir, 'settings.json');
+  const nextSettings = path.join(pluginDataDir, 'settings.json');
+  if (fs.existsSync(legacySettings) && !fs.existsSync(nextSettings)) {
+    fs.mkdirSync(pluginDataDir, { recursive: true });
+    fs.copyFileSync(legacySettings, nextSettings, fs.constants.COPYFILE_EXCL);
+  }
+  const legacyHome = path.join(legacyDir, 'baoyu-design');
   const nextHome = path.join(pluginDataDir, 'baoyu-design');
   if (fs.existsSync(nextHome)) return { migrated: false, reason: 'target-exists' };
   if (!fs.existsSync(legacyHome)) return { migrated: false, reason: 'no-legacy' };
