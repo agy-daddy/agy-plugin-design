@@ -140,7 +140,11 @@ test('rejects remote URIs (ssh-remote, vscode-remote, dev-container, wsl+) and m
 });
 
 test('rejects plugin install dir, system roots, home dir, and symlinked plugin paths', () => {
-  for (const p of ['/', os.homedir(), '/System', '/Applications', fakePluginRoot]) {
+  // /System、/Applications 是 macOS 目录，在 Windows 上会被解析成 <当前盘>:\System，不代表系统目录；按平台校验真实系统目录。
+  const systemDirs = process.platform === 'win32'
+    ? [process.env.SystemRoot || 'C:\\Windows', process.env.ProgramFiles || 'C:\\Program Files', 'C:\\']
+    : ['/System', '/Applications'];
+  for (const p of ['/', os.homedir(), ...systemDirs, fakePluginRoot]) {
     assert.equal(isForbiddenWorkspacePath(p, { pluginRoot: fakePluginRoot }), true, `Expected forbidden: ${p}`);
   }
   const v = validateWorkspacePath(fakePluginRoot, { pluginRoot: fakePluginRoot });

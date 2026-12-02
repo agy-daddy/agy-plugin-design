@@ -190,7 +190,11 @@ function isForbiddenWorkspacePath(targetPath, options = {}) {
     path.join(home, '.gnupg'),
     options.pluginRoot ? path.resolve(options.pluginRoot) : '',
     getAgyPluginsDir(options),
-    getAgyStateDir(options)
+    getAgyStateDir(options),
+    // Windows 系统目录不一定在 C: 盘，按环境变量取实际位置。
+    ...(process.platform === 'win32'
+      ? ['SystemRoot', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData'].map((k) => process.env[k] || '')
+      : [])
   ].filter(Boolean);
 
   const expandedPrefixes = [];
