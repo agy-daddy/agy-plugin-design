@@ -336,8 +336,12 @@ test('AC-14 & AC-15: abnormal state barriers (no workspace, remote URI, plugin d
     const hostEl = harness.mockDoc.getElementById('agy-daddy-host');
     const unitSlot = hostEl.shadowRoot.querySelector('[data-agy-slot="unit:agy-daddy.design:design"]');
     unitSlot.click();
-    await new Promise((r) => setTimeout(r, 120));
-    const errCard = hostEl.shadowRoot.querySelector('#agy-design-workbench .agy-design-error-card');
+    // 错误卡依赖一次 prepareWorkbench 往返（含端口探测），慢速 CI 上固定等 120ms 会偶发拿不到；轮询等待，断言不变。
+    let errCard = null;
+    for (const deadline = Date.now() + 3000; !errCard && Date.now() < deadline;) {
+      await new Promise((r) => setTimeout(r, 30));
+      errCard = hostEl.shadowRoot.querySelector('#agy-design-workbench .agy-design-error-card');
+    }
     assert.ok(errCard);
     assert.equal(errCard.getAttribute('data-error-code'), 'PORT_OCCUPIED_BY_OTHER');
 

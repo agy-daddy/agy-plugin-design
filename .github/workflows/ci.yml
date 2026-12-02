@@ -32,19 +32,19 @@ jobs:
         working-directory: agy-plugin-design
     steps:
       - name: Checkout plugin
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           path: agy-plugin-design
 
       # MockHostHarness 用例与 host manifest 校验依赖 agy-daddy-host；不检出时这 4 个用例会被跳过。
       - name: Checkout agy-daddy host
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: agy-daddy/agy-daddy
           path: agy-daddy
 
       - name: Setup Node.js 22.x
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22.x'
 
