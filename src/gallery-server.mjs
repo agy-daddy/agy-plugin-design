@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Agy Design Studio · 独立项目库 HTTP 服务（仅绑定 127.0.0.1，默认端口 3481）
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -8,7 +8,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { guardPost, MAX_BODY_BYTES } from './post-guard.mjs';
+import { guardPost, isLoopbackHost, MAX_BODY_BYTES } from './post-guard.mjs';
 import { buildGalleryHtml } from './gallery-ui.mjs';
 import { normalizeGalleryLocale } from './gallery-locales.mjs';
 
@@ -669,7 +669,18 @@ function scanDesignProjects(rootDir) {
   return found;
 }
 
+// canvas.json / deck.json 由项目内容控制，候选文件必须解析到项目根目录之内，阻断 ../ 与软链外逃。
 function previewEntry(root, skill) {
+  const file = findPreviewEntry(root, skill);
+  if (!file) return null;
+  try {
+    return isInsideDir(resolveRealPath(file), resolveRealPath(root)) ? file : null;
+  } catch {
+    return null;
+  }
+}
+
+function findPreviewEntry(root, skill) {
   if (!hasValidArtifact(skill, root)) return null;
   if (skill === 'claude-design-system') {
     const cover = path.join(root, 'project', 'components', 'Cover', 'preview.html');
@@ -1040,6 +1051,7 @@ const server = http.createServer((req, res) => {
   if (!((req.method === 'GET' && allowedGet.includes(url.pathname)) || (req.method === 'POST' && allowedPost.includes(url.pathname)))) {
     res.statusCode = 404; return res.end('{}');
   }
+  if (!isLoopbackHost(req)) { res.statusCode = 403; return res.end('{}'); }
   if (req.method === 'POST') {
     const g = guardPost(req);
     if (g) { res.statusCode = g; return res.end('{}'); }
@@ -1073,6 +1085,8 @@ const server = http.createServer((req, res) => {
       try {
         const content = isThumb ? fs.readFileSync(file) : renderPreviewDocument(file, skill);
         res.setHeader('content-type', isThumb ? 'image/png' : 'text/html; charset=utf-8');
+        // 项目 HTML 不可信：以不透明源运行，脚本无法以 Gallery 同源身份调用 /api/*。
+        if (!isThumb) res.setHeader('content-security-policy', 'sandbox allow-scripts');
         return res.end(content);
       } catch { res.statusCode = 404; return res.end(); }
     }
@@ -1091,7 +1105,16 @@ const server = http.createServer((req, res) => {
     body += c;
     if (body.length > MAX_BODY_BYTES) tooLarge = true;
   });
-  req.on('end', async () => {
+  req.on('end', () => {
+    handlePost().catch((err) => {
+      console.error(`gallery ${url.pathname}: ${String(err?.message || err).split(/\r?\n/)[0]}`);
+      if (res.headersSent) return res.end();
+      res.statusCode = 500;
+      finish({ ok: false, error: err?.message || String(err) });
+    });
+  });
+
+  async function handlePost() {
     if (tooLarge) { res.statusCode = 413; return res.end('{}'); }
     let input = {};
     try {
@@ -1170,8 +1193,12 @@ const server = http.createServer((req, res) => {
         return finish({ ok: false, error: e.message });
       }
     }
-    if (url.pathname === '/api/stop') return finish(await stopSkillEditor(skill, root));
-    if (url.pathname === '/api/restart-editor') return finish(await restartEditor(skill, root));
+    if (url.pathname === '/api/stop' || url.pathname === '/api/restart-editor') {
+      // skill 会拼进待执行脚本路径、root 下的 .artifact-server.json 决定要结束的 PID，两者都必须校验。
+      if (!Object.hasOwn(SKILL_BY_ID, skill)) { res.statusCode = 400; return finish({ ok: false, error: '未知技能' }); }
+      if (!allowedArtifactRoot(root)) { res.statusCode = 403; return finish({ ok: false, error: 'PATH_OUTSIDE_WORKSPACE' }); }
+      return finish(url.pathname === '/api/stop' ? await stopSkillEditor(skill, root) : await restartEditor(skill, root));
+    }
     if (url.pathname === '/api/shutdown') {
       await stopOwnedEditors();
       finish({ ok: true, shuttingDown: true });
@@ -1184,7 +1211,8 @@ const server = http.createServer((req, res) => {
       finish({ ok: true, restarting: true });
       server.close(() => {
         try {
-          const child = execFile(process.execPath, [__filename], {
+          // execFile 不支持 stdio 选项，子进程会继承即将关闭的管道；用 spawn 真正脱离。
+          const child = spawn(process.execPath, [__filename], {
             detached: true,
             stdio: 'ignore',
             env: process.env,
@@ -1195,7 +1223,9 @@ const server = http.createServer((req, res) => {
       });
       return;
     }
-  });
+    res.statusCode = 404;
+    return finish({ ok: false, error: 'unknown POST route' });
+  }
 });
 
 export {

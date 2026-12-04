@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "id": "hubo1989.design",
-  "publisher": "hubo1989",
+  "id": "agy-daddy.design",
+  "publisher": "agy-daddy",
   "version": "0.2.0",
   "license": "MIT",
   "displayName": {
@@ -44,8 +44,8 @@
     "./assets/gallery.png",
     "./assets/editor.png"
   ],
-  "repository": "https://github.com/hubo1989/agy-plugin-design.git",
-  "homepage": "https://github.com/hubo1989/agy-plugin-design#readme",
+  "repository": "https://github.com/agy-daddy/agy-plugin-design.git",
+  "homepage": "https://github.com/agy-daddy/agy-plugin-design#readme",
   "engines": {
     "agyDaddy": "^1.0.0",
     "antigravity": ">=2.32.0"

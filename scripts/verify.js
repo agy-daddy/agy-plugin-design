@@ -111,8 +111,8 @@ function verify() {
   const manRaw = fs.readFileSync(manPath);
   const manifest = JSON.parse(manRaw.toString('utf8'));
   assert(manifest.schemaVersion === 1, 'agy-plugin.json schemaVersion must be 1');
-  assert(manifest.id === 'hubo1989.design', 'agy-plugin.json id must be hubo1989.design');
-  assert(manifest.publisher === 'hubo1989', 'agy-plugin.json publisher must be hubo1989');
+  assert(manifest.id === 'agy-daddy.design', 'agy-plugin.json id must be agy-daddy.design');
+  assert(manifest.publisher === 'agy-daddy', 'agy-plugin.json publisher must be agy-daddy');
   assert(manifest.world === 'isolated', 'agy-plugin.json world must be isolated');
   assert(!manifest.contributes?.['topbar.popovers'], 'agy-plugin.json must not declare topbar.popovers');
   assert(Boolean(manifest.consumes?.['zh-cn']), 'agy-plugin.json must declare optional consumes["zh-cn"]');

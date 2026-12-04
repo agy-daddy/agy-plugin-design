@@ -17,7 +17,8 @@ const {
   t: tr
 } = require('./i18n');
 
-const PLUGIN_ID = 'hubo1989.design';
+const PLUGIN_ID = 'agy-daddy.design';
+const LEGACY_PLUGIN_ID = 'hubo1989.design';
 const APP_MARKER = 'agy-plugin-design';
 const DEFAULT_PORT = 3481;
 const STARTUP_TIMEOUT_MS = 8000;
@@ -193,6 +194,29 @@ function isPidAlive(pid) {
   }
 }
 
+// v0.2.0 插件 ID 由 hubo1989.design 更名为 agy-daddy.design，宿主按 ID 分配 plugins-data 目录；
+// 新目录尚无项目库数据时，从同级旧目录复制一次（不删旧目录，便于回退）。
+function migrateLegacyDesignHome(pluginDataDir) {
+  if (path.basename(pluginDataDir) !== PLUGIN_ID) return { migrated: false, reason: 'custom-dir' };
+  const legacyDir = path.join(path.dirname(pluginDataDir), LEGACY_PLUGIN_ID);
+  // 宿主把插件设置存在 plugins-data/<id>/settings.json，且每次 get 都读盘，先于 activate 读取设置前补齐即可生效。
+  const legacySettings = path.join(legacyDir, 'settings.json');
+  const nextSettings = path.join(pluginDataDir, 'settings.json');
+  if (fs.existsSync(legacySettings) && !fs.existsSync(nextSettings)) {
+    fs.mkdirSync(pluginDataDir, { recursive: true });
+    fs.copyFileSync(legacySettings, nextSettings, fs.constants.COPYFILE_EXCL);
+  }
+  const legacyHome = path.join(legacyDir, 'baoyu-design');
+  const nextHome = path.join(pluginDataDir, 'baoyu-design');
+  if (fs.existsSync(nextHome)) return { migrated: false, reason: 'target-exists' };
+  if (!fs.existsSync(legacyHome)) return { migrated: false, reason: 'no-legacy' };
+  fs.mkdirSync(pluginDataDir, { recursive: true });
+  const staging = `${nextHome}.${process.pid}.migrating`;
+  fs.cpSync(legacyHome, staging, { recursive: true, preserveTimestamps: true });
+  fs.renameSync(staging, nextHome);
+  return { migrated: true, from: legacyHome, to: nextHome };
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -209,6 +233,10 @@ async function activate(host, options = {}) {
   const pluginDataDir = host?.storage?.dir
     ? path.resolve(host.storage.dir)
     : path.join(getAgyStateDir(), 'plugins-data', PLUGIN_ID);
+
+  if (!process.env.AGY_DESIGN_HOME?.trim()) {
+    try { migrateLegacyDesignHome(pluginDataDir); } catch {}
+  }
 
   const resolveDesignHome = () => {
     const envHome = process.env.AGY_DESIGN_HOME?.trim();
@@ -371,7 +399,11 @@ async function activate(host, options = {}) {
           }
           // Hot-upgrade stale agy-plugin-design instance
           await httpRequestJson(targetPort, 'POST', '/api/shutdown', {}, 1200);
-          await sleep(150);
+          // 旧实例需先停编辑器再释放端口，固定 150ms 不够时新进程会 EADDRINUSE 并被误报为端口被第三方占用。
+          const releaseDeadline = Date.now() + 2000;
+          do {
+            await sleep(100);
+          } while (Date.now() < releaseDeadline && (await probeGalleryHealth(targetPort, 200)).alive);
         } else {
           // Port is occupied by a third-party process (e.g. Orca or user app). Never force-kill it!
           return {
@@ -409,6 +441,8 @@ async function activate(host, options = {}) {
       galleryChild = child;
       galleryChildPort = targetPort;
 
+      // stdout 不读会在管道写满后阻塞子进程，持续排空即可。
+      child.stdout?.resume();
       child.stderr?.on('data', (chunk) => {
         if (stderrBuf.length < 2048) stderrBuf += String(chunk);
       });
@@ -828,5 +862,6 @@ module.exports = {
   deactivate,
   normalizeSettings,
   probeGalleryHealth,
-  computeGalleryBuildId
+  computeGalleryBuildId,
+  migrateLegacyDesignHome
 };

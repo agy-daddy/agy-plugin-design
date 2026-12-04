@@ -1,0 +1,3 @@
+# 注册表按 agy-plugin.json 原始字节校验 manifestSha512，verify.js 按字节校验 vendor/ 完整性；
+# 禁止任何换行转换（含 Windows core.autocrlf=true），保证各平台检出字节一致。
+* -text

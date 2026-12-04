@@ -28,12 +28,12 @@ test('verify.js passes manifest, settings, 9-color gate, 10 locales, neutral bra
   });
   const parsed = JSON.parse(out);
   assert.equal(parsed.ok, true);
-  assert.equal(parsed.id, 'hubo1989.design');
+  assert.equal(parsed.id, 'agy-daddy.design');
   assert.equal(parsed.version, '0.2.0');
   assert.equal(parsed.localesChecked, 10);
   assert.equal(
     parsed.manifestSha512,
-    'sha512-N+NgwiuwzNmt8xsZNPRrjplGK81h+3hBtMaFsDBy3MGeIqkc1GBGmwf4R/IQiIDp5QySVYCNc8DaBz58kdcg3A=='
+    'sha512-QIGh/7iNLqWars/nY+h8LS62VmxK0LAxMtPRj62HV45W0FciB7r+3/MImjnzmAcT2u2lqcw/40eBejngQI4xQA=='
   );
 });
 
@@ -84,13 +84,13 @@ test('marketplace metadata in agy-plugin.json and package.json matches registry 
   assert.equal(manifest.icon, './assets/icon.png');
   assert.equal(manifest.cover, './assets/cover.png');
   assert.deepEqual(manifest.screenshots, ['./assets/cover.png', './assets/gallery.png', './assets/editor.png']);
-  assert.equal(manifest.repository, 'https://github.com/hubo1989/agy-plugin-design.git');
-  assert.equal(manifest.homepage, 'https://github.com/hubo1989/agy-plugin-design#readme');
+  assert.equal(manifest.repository, 'https://github.com/agy-daddy/agy-plugin-design.git');
+  assert.equal(manifest.homepage, 'https://github.com/agy-daddy/agy-plugin-design#readme');
 
   const pkg = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'package.json'), 'utf8'));
   assert.equal(pkg.type, undefined);
   assert.deepEqual(pkg.dependencies, {});
-  assert.equal(pkg.homepage, 'https://github.com/hubo1989/agy-plugin-design#readme');
+  assert.equal(pkg.homepage, 'https://github.com/agy-daddy/agy-plugin-design#readme');
   assert.deepEqual(pkg.keywords, ['antigravity', 'agy-daddy', 'design', 'slides', 'canvas', 'design-system', 'dashboard', 'motion']);
   assert.deepEqual(pkg.publishConfig, { access: 'public' });
   assert.equal(pkg.files.length, 14);
@@ -228,7 +228,7 @@ test('MockHostHarness lifecycle: isolated mount, immediate feedback, rapid click
   try {
     const { port: bridgePort } = await harness.bridge.start(0);
     harness.rendererHost.configure({ bridgePort, hostToken: harness.bridge.hostToken });
-    await harness.updatePluginSettings('hubo1989.design', { port, prewarmOnStartup: false });
+    await harness.updatePluginSettings('agy-daddy.design', { port, prewarmOnStartup: false });
 
     const loaded = await harness.loadAndRunPlugin(PLUGIN_ROOT, {
       trustLevel: 'T1',
@@ -242,12 +242,12 @@ test('MockHostHarness lifecycle: isolated mount, immediate feedback, rapid click
       ]
     });
     assert.equal(loaded.trust.world, 'isolated');
-    assert.ok(harness.isolatedWorlds.has('hubo1989.design'));
+    assert.ok(harness.isolatedWorlds.has('agy-daddy.design'));
 
     const hostEl = harness.mockDoc.getElementById('agy-daddy-host');
     assert.ok(hostEl?.shadowRoot);
-    assert.ok(hostEl.shadowRoot.querySelector('[data-agy-style="hubo1989.design"]'));
-    const unitSlot = hostEl.shadowRoot.querySelector('[data-agy-slot="unit:hubo1989.design:design"]');
+    assert.ok(hostEl.shadowRoot.querySelector('[data-agy-style="agy-daddy.design"]'));
+    const unitSlot = hostEl.shadowRoot.querySelector('[data-agy-slot="unit:agy-daddy.design:design"]');
     assert.ok(unitSlot, 'Topbar Design capsule must be mounted');
 
     // Click topbar capsule 3 times rapidly: must produce immediate skeleton & deduplicate backend calls
@@ -293,19 +293,19 @@ test('MockHostHarness lifecycle: isolated mount, immediate feedback, rapid click
     assert.equal(wb.getAttribute('data-hidden'), 'false');
 
     // Settings hot-update: hide & show topbar capsule
-    await harness.updatePluginSettings('hubo1989.design', { showTopbarButton: false });
+    await harness.updatePluginSettings('agy-daddy.design', { showTopbarButton: false });
     await new Promise((r) => setTimeout(r, 30));
-    assert.equal(hostEl.shadowRoot.querySelector('[data-agy-slot="unit:hubo1989.design:design"]'), null);
+    assert.equal(hostEl.shadowRoot.querySelector('[data-agy-slot="unit:agy-daddy.design:design"]'), null);
 
-    await harness.updatePluginSettings('hubo1989.design', { showTopbarButton: true });
+    await harness.updatePluginSettings('agy-daddy.design', { showTopbarButton: true });
     await new Promise((r) => setTimeout(r, 30));
-    assert.ok(hostEl.shadowRoot.querySelector('[data-agy-slot="unit:hubo1989.design:design"]'));
+    assert.ok(hostEl.shadowRoot.querySelector('[data-agy-slot="unit:agy-daddy.design:design"]'));
 
     // Unload & assert zero resource leaks (DOM, timers, observers, events, services, child process)
-    await harness.unloadPlugin('hubo1989.design');
+    await harness.unloadPlugin('agy-daddy.design');
     assert.equal(hostEl.shadowRoot.querySelector('#agy-design-workbench'), null);
-    assert.equal(hostEl.shadowRoot.querySelector('[data-agy-style="hubo1989.design"]'), null);
-    harness.assertCleanDispose('hubo1989.design');
+    assert.equal(hostEl.shadowRoot.querySelector('[data-agy-style="agy-daddy.design"]'), null);
+    harness.assertCleanDispose('agy-daddy.design');
 
     await new Promise((r) => setTimeout(r, 400));
     const afterUnload = await require(path.join(PLUGIN_ROOT, 'src', 'node.js')).probeGalleryHealth(port, 300);
@@ -378,7 +378,7 @@ test('Right aux sidebar mounting, 10-locale sticky state sync, non-dismissing pr
 
     const { port: bridgePort } = await harness.bridge.start(0);
     harness.rendererHost.configure({ bridgePort, hostToken: harness.bridge.hostToken });
-    await harness.updatePluginSettings('hubo1989.design', { port, openMode: 'sidebar', prewarmOnStartup: false });
+    await harness.updatePluginSettings('agy-daddy.design', { port, openMode: 'sidebar', prewarmOnStartup: false });
     setBothStickyState('state:host.locale@1', { bcp47: 'ja', locale: 'ja', lang: 'ja' });
 
     await harness.loadAndRunPlugin(PLUGIN_ROOT, {
@@ -387,7 +387,7 @@ test('Right aux sidebar mounting, 10-locale sticky state sync, non-dismissing pr
     });
 
     const hostEl = harness.mockDoc.getElementById('agy-daddy-host');
-    const unitSlot = hostEl.shadowRoot.querySelector('[data-agy-slot="unit:hubo1989.design:design"]');
+    const unitSlot = hostEl.shadowRoot.querySelector('[data-agy-slot="unit:agy-daddy.design:design"]');
     assert.ok(unitSlot);
     unitSlot.click();
 
@@ -428,7 +428,7 @@ test('Right aux sidebar mounting, 10-locale sticky state sync, non-dismissing pr
       detail: {
         direction: 'to-main',
         requestId: `ev-${Date.now()}`,
-        pluginId: 'hubo1989.design',
+        pluginId: 'agy-daddy.design',
         action: 'events.emit',
         topic: 'design:prompt-request@1',
         payload: { starter: 'Create slides' }
@@ -443,16 +443,16 @@ test('Right aux sidebar mounting, 10-locale sticky state sync, non-dismissing pr
     assert.equal(auxRoot.getAttribute('data-side-panel-open'), 'true');
 
     // Verify browser mode runs without mounting sidebar workbench
-    await harness.updatePluginSettings('hubo1989.design', { openMode: 'browser' });
+    await harness.updatePluginSettings('agy-daddy.design', { openMode: 'browser' });
     await new Promise((r) => setTimeout(r, 20));
     const browserOpenRes = await harness.executeCommand('design.open', [{ cascadeId: 'aux-conv-1' }]);
     assert.equal(browserOpenRes.ok, true);
     assert.equal(wb.getAttribute('data-hidden'), 'true');
 
-    await harness.unloadPlugin('hubo1989.design');
+    await harness.unloadPlugin('agy-daddy.design');
     assert.equal(auxRoot.querySelector('#agy-design-sidebar-host'), null);
     assert.equal(auxRoot.getAttribute('data-agy-design-aux-host'), null);
-    harness.assertCleanDispose('hubo1989.design');
+    harness.assertCleanDispose('agy-daddy.design');
   } finally {
     await harness.cleanup();
     fs.rmSync(tempWs, { recursive: true, force: true });

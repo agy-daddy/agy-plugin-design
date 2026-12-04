@@ -757,11 +757,16 @@ async function mount(ctx, mountOptions = {}) {
       renderWorkbenchSkeleton();
     }
 
-    const clickCtx = collectWorkspaceContext(ctx, doc, contextCascadeId);
-
     inFlightPromise = (async () => {
       let timerId = null;
       try {
+        // Yield a microtask so synchronous click feedback paints immediately
+        // without blocking on DOM context scanning or bridge fetch() cold init.
+        await Promise.resolve();
+        if (isDisposed) {
+          return { ok: false, code: 'DISPOSED' };
+        }
+        const clickCtx = collectWorkspaceContext(ctx, doc, contextCascadeId);
         const res = await Promise.race([
           invokeBackend('design.prepareWorkbench', [clickCtx]),
           new Promise((resolve) => {
