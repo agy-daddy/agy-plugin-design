@@ -16,8 +16,8 @@ html[data-i18n-pending] body { visibility: hidden; }
   --dsw-alias-interactive-bg-hover: light-dark(rgba(24, 24, 27, 0.05), rgba(244, 244, 245, 0.07));
   --dsw-alias-label-primary: light-dark(#18181b, #f4f4f5);
   --dsw-alias-label-secondary: light-dark(#52525b, #a1a1aa);
-  --dsw-alias-label-tertiary: light-dark(#71717a, #71717a);
-  --dsw-alias-label-caption: light-dark(#a1a1aa, #52525b);
+  --dsw-alias-label-tertiary: light-dark(#63636e, #9ca3af);
+  --dsw-alias-label-caption: light-dark(#71717a, #8b8b96);
   --dsw-alias-state-business-primary: light-dark(#2563eb, #3b82f6);
   --dsw-alias-state-business-soft: light-dark(rgba(37, 99, 235, 0.1), rgba(59, 130, 246, 0.16));
   --dsw-alias-state-error-primary: light-dark(#dc2626, #f87171);
@@ -139,6 +139,18 @@ button, input { font: inherit; }
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
   border-color: var(--dsw-alias-border-l1);
+}
+.bda-tool:focus-visible,
+.bda-btn:focus-visible,
+.bda-act:focus-visible,
+.scope-btn:focus-visible,
+.type-pill:focus-visible,
+.recipe-card:focus-visible,
+.bda-toast-undo:focus-visible,
+.bda-toast-close:focus-visible,
+.bda-search button:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);
+  outline-offset: 2px;
 }
 .bda-tool[data-active=true]::after {
   content: "";
@@ -399,7 +411,7 @@ button, input { font: inherit; }
   height: 800px;
   transform-origin: 0 0;
   border: 0;
-  background: #fff;
+  background: var(--studio-surface);
   pointer-events: none;
   opacity: 0;
   transition: opacity .3s;
@@ -486,7 +498,17 @@ button, input { font: inherit; }
   border: 1.8px solid currentColor;
   border-top-color: transparent;
   border-radius: 50%;
-  animation: spin .7s linear infinite;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bda-spinner { animation: spin .7s linear infinite; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bda-tile:hover,
+  .bda-item:hover .bda-card,
+  .bda-item:hover .bda-sheet,
+  .bda-example:hover,
+  .recipe-card:hover { transform: none; }
+  .bda-tile, .bda-card, .bda-sheet, .bda-example, .recipe-card, .bda-live { transition: none; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 .bda-info {
@@ -817,7 +839,14 @@ button, input { font: inherit; }
   box-shadow: var(--studio-shadow-md);
   display: none;
 }
-.bda-menu-row:hover .bda-submenu { display: block; }
+.bda-submenu[data-flip="below"] {
+  position: static;
+  margin: 4px 0 4px 10px;
+  box-shadow: none;
+  background: var(--studio-surface-2);
+}
+.bda-menu-row:hover .bda-submenu,
+.bda-menu-row[data-open="true"] .bda-submenu { display: block; }
 .bda-check {
   flex: none;
   display: inline-flex;
@@ -986,8 +1015,8 @@ button, input { font: inherit; }
 #editorView {
   display: flex;
   flex-direction: column;
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
   position: absolute;
   inset: 0;
   z-index: 500;
@@ -1296,22 +1325,58 @@ function showToast(msg, undoTrashId) {
   toast._timer = setTimeout(() => { toast.className = 'hidden'; }, undoTrashId ? 10000 : 3500);
 }
 
+let lastDialogTrigger = null;
+
 function closeDialog() {
   const scrim = document.getElementById('dialogScrim');
   scrim.className = 'bda-scrim hidden';
   scrim.innerHTML = '';
+  const prev = lastDialogTrigger;
+  lastDialogTrigger = null;
+  if (prev && typeof prev.focus === 'function' && prev.isConnected) {
+    try { prev.focus(); } catch {}
+  }
 }
 
 function openDialog(html, wide = false) {
+  lastDialogTrigger = document.activeElement;
   const scrim = document.getElementById('dialogScrim');
-  scrim.innerHTML = '<div class="bda-dialog' + (wide ? ' wide' : '') + '">' + html + '</div>';
+  scrim.innerHTML = '<div class="bda-dialog' + (wide ? ' wide' : '') + '" role="dialog" aria-modal="true" aria-labelledby="bdaDialogTitle">' + html + '</div>';
   scrim.className = 'bda-scrim';
+  const dlg = scrim.querySelector('.bda-dialog');
+  const h2 = dlg?.querySelector('h2');
+  if (h2 && !h2.id) h2.id = 'bdaDialogTitle';
   scrim.onclick = (e) => { if (e.target === scrim) closeDialog(); };
+  if (dlg) {
+    dlg.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab') return;
+      const focusables = [...dlg.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    });
+  }
 }
 
-function closeMenu() {
+let lastMenuTrigger = null;
+
+function closeMenu(restoreFocus = false) {
   document.getElementById('menuLayer').innerHTML = '';
   document.querySelectorAll('.bda-item[data-menu="true"]').forEach((el) => el.removeAttribute('data-menu'));
+  if (lastMenuTrigger) {
+    lastMenuTrigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus && lastMenuTrigger.isConnected) {
+      try { lastMenuTrigger.focus(); } catch {}
+    }
+    lastMenuTrigger = null;
+  }
 }
 window.addEventListener('click', (e) => {
   if (!e.target.closest('.bda-menu') && !e.target.closest('.bda-tool') && !e.target.closest('.bda-act')) {
@@ -1613,7 +1678,9 @@ function renderItems() {
   if (isGrid) {
     container.innerHTML = '<ul class="bda-grid">' + items.map((it) => {
       const isOpening = state.openingRoot === it.root;
-      const scopeLabel = state.workspaceRoot ? (it.inCurrentWorkspace ? t('currentWsBadge') : t('otherWsBadge')) : '';
+      const scopeLabel = (state.workspaceRoot && state.scope === 'all')
+        ? (it.inCurrentWorkspace ? t('currentWsBadge') : t('otherWsBadge'))
+        : '';
       return '<li class="bda-item" data-root="' + esc(it.root) + '" data-skill="' + esc(it.skill) + '" data-pinned="' + Boolean(it.pinned) + '" style="--bda-tint:' + (TINTS[it.skill] || '#2563eb') + '">' +
         '<button type="button" class="bda-card" data-act="open" ' + (isOpening ? 'disabled' : '') + '>' +
         '<span class="bda-preview">' +
@@ -1759,30 +1826,111 @@ window.addEventListener('popstate', () => {
 });
 document.getElementById('backBtn').onclick = backToGallery;
 
+function clampMenuPosition(menu) {
+  if (!menu) return;
+  const r = menu.getBoundingClientRect();
+  if (r.bottom > window.innerHeight - 8) {
+    const nextTop = Math.max(8, window.innerHeight - r.height - 8);
+    menu.style.top = nextTop + 'px';
+  }
+  if (r.left < 8) {
+    menu.style.left = '8px';
+    menu.style.right = 'auto';
+  }
+}
+
+function bindMenuKeyboard(menu, opts = {}) {
+  const getTopItems = () => [...menu.children].filter((el) => el.matches('.bda-menu-item, .bda-menu-row')).map((el) => el.matches('.bda-menu-row') ? el.querySelector(':scope > .bda-menu-item') : el).filter(Boolean);
+  menu.addEventListener('keydown', (e) => {
+    const activeSub = document.activeElement?.closest?.('.bda-submenu');
+    if (activeSub) {
+      const subItems = [...activeSub.querySelectorAll('.bda-menu-item')];
+      const idx = subItems.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        subItems[(idx + 1) % subItems.length]?.focus();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        subItems[(idx - 1 + subItems.length) % subItems.length]?.focus();
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        subItems[0]?.focus();
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        subItems[subItems.length - 1]?.focus();
+      } else if (e.key === 'ArrowLeft' || e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        const row = activeSub.closest('.bda-menu-row');
+        row?.removeAttribute('data-open');
+        row?.querySelector(':scope > .bda-menu-item')?.focus();
+      }
+      return;
+    }
+    const items = getTopItems();
+    const idx = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      items[(idx + 1) % items.length]?.focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      items[(idx - 1 + items.length) % items.length]?.focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      items[0]?.focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      items[items.length - 1]?.focus();
+    } else if (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === ' ') {
+      const row = document.activeElement?.closest?.('.bda-menu-row');
+      if (row && document.activeElement === row.querySelector(':scope > .bda-menu-item')) {
+        e.preventDefault();
+        menu.querySelectorAll('.bda-menu-row[data-open="true"]').forEach((r) => { if (r !== row) r.removeAttribute('data-open'); });
+        row.setAttribute('data-open', 'true');
+        row.querySelector('.bda-submenu .bda-menu-item')?.focus();
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenu(true);
+    } else if (e.key === 'Tab') {
+      closeMenu(false);
+    }
+  });
+  if (opts.focusFirst) {
+    getTopItems()[0]?.focus();
+  }
+}
+
 function showActionsMenu(item, anchorEl) {
+  closeMenu(false);
   const rect = anchorEl.getBoundingClientRect();
   const layer = document.getElementById('menuLayer');
+  lastMenuTrigger = anchorEl;
+  anchorEl.setAttribute('aria-expanded', 'true');
   anchorEl.closest('.bda-item')?.setAttribute('data-menu', 'true');
-  layer.innerHTML = '<div class="bda-menu" style="left:' + Math.min(rect.left, Math.max(8, window.innerWidth - 220)) + 'px;top:' + (rect.bottom + 6) + 'px">' +
-    '<button type="button" class="bda-menu-item" data-menu-action="pin">' +
-    SVG_ICONS.pin + '<span class="bda-menu-label">' + esc(item.pinned ? t('unpin') : t('pin')) + '</span><kbd class="bda-menu-key">P</kbd>' +
+  layer.innerHTML = '<div class="bda-menu" role="menu" aria-label="' + esc(item.title) + '" style="left:' + Math.min(rect.left, Math.max(8, window.innerWidth - 220)) + 'px;top:' + (rect.bottom + 6) + 'px">' +
+    '<button type="button" role="menuitem" class="bda-menu-item" data-menu-action="pin">' +
+    SVG_ICONS.pin + '<span class="bda-menu-label">' + esc(item.pinned ? t('unpin') : t('pin')) + '</span><kbd class="bda-menu-key" aria-hidden="true">P</kbd>' +
     '</button>' +
-    '<button type="button" class="bda-menu-item" data-menu-action="rename">' +
-    SVG_ICONS.rename + '<span class="bda-menu-label">' + esc(t('rename')) + '</span><kbd class="bda-menu-key">R</kbd>' +
+    '<button type="button" role="menuitem" class="bda-menu-item" data-menu-action="rename">' +
+    SVG_ICONS.rename + '<span class="bda-menu-label">' + esc(t('rename')) + '</span><kbd class="bda-menu-key" aria-hidden="true">R</kbd>' +
     '</button>' +
-    '<button type="button" class="bda-menu-item" data-menu-action="recreate">' +
-    SVG_ICONS.spark + '<span class="bda-menu-label">' + esc(t('recreate')) + '</span><kbd class="bda-menu-key">S</kbd>' +
+    '<button type="button" role="menuitem" class="bda-menu-item" data-menu-action="recreate">' +
+    SVG_ICONS.spark + '<span class="bda-menu-label">' + esc(t('recreate')) + '</span><kbd class="bda-menu-key" aria-hidden="true">S</kbd>' +
     '</button>' +
-    '<button type="button" class="bda-menu-item" data-menu-action="copy">' +
-    SVG_ICONS.copy + '<span class="bda-menu-label">' + esc(t('copyLink')) + '</span><kbd class="bda-menu-key">C</kbd>' +
+    '<button type="button" role="menuitem" class="bda-menu-item" data-menu-action="copy">' +
+    SVG_ICONS.copy + '<span class="bda-menu-label">' + esc(t('copyLink')) + '</span><kbd class="bda-menu-key" aria-hidden="true">C</kbd>' +
     '</button>' +
-    '<div class="bda-menu-rule"></div>' +
-    '<button type="button" class="bda-menu-item" data-menu-action="delete" data-danger="true">' +
-    SVG_ICONS.trash + '<span class="bda-menu-label">' + esc(t('delete')) + '</span><kbd class="bda-menu-key">Del</kbd>' +
+    '<div class="bda-menu-rule" role="separator"></div>' +
+    '<button type="button" role="menuitem" class="bda-menu-item" data-menu-action="delete" data-danger="true">' +
+    SVG_ICONS.trash + '<span class="bda-menu-label">' + esc(t('delete')) + '</span><kbd class="bda-menu-key" aria-hidden="true">Del</kbd>' +
     '</button>' +
     '</div>';
 
   const menu = layer.querySelector('.bda-menu');
+  clampMenuPosition(menu);
+  bindMenuKeyboard(menu, { focusFirst: true });
   menu.onclick = async (e) => {
     const btn = e.target.closest('[data-menu-action]');
     if (!btn) return;
@@ -1827,8 +1975,7 @@ function openRenameDialog(item) {
   const input = document.getElementById('renameInput');
   input.focus();
   input.select();
-  document.getElementById('renameCancel').onclick = closeDialog;
-  document.getElementById('renameSave').onclick = async () => {
+  const saveRename = async () => {
     const val = input.value.trim();
     if (!val || val === item.title) return closeDialog();
     closeDialog();
@@ -1840,6 +1987,14 @@ function openRenameDialog(item) {
       showToast(t('renameFailed') + (res.error || ''));
     }
   };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void saveRename();
+    }
+  });
+  document.getElementById('renameCancel').onclick = closeDialog;
+  document.getElementById('renameSave').onclick = saveRename;
 }
 
 function openDeleteDialog(item) {
@@ -1848,10 +2003,11 @@ function openDeleteDialog(item) {
     '<h2>' + esc(t('deleteTitle', { title: item.title })) + '</h2>' +
     '<p>' + esc(desc) + '</p>' +
     '<div class="bda-dialog-actions">' +
-    '<button type="button" class="bda-btn" id="deleteCancel">' + esc(t('cancel')) + '</button>' +
+    '<button type="button" class="bda-btn" id="deleteCancel" autofocus>' + esc(t('cancel')) + '</button>' +
     '<button type="button" class="bda-btn" data-danger="true" id="deleteConfirm">' + esc(t('delete')) + '</button>' +
     '</div>'
   );
+  document.getElementById('deleteCancel').focus();
   document.getElementById('deleteCancel').onclick = closeDialog;
   document.getElementById('deleteConfirm').onclick = async () => {
     closeDialog();
@@ -1872,7 +2028,7 @@ function openCreateDialog(skillId) {
   openDialog(
     '<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;color:' + (TINTS[s.id] || 'inherit') + '">' +
     typeIconSvg(s.id, 24) +
-    '<h2 style="margin:0;color:var(--dsw-alias-label-primary)">' + esc(t('createTitle', { title: skillText(s.id, 'name') })) + '</h2>' +
+    '<h2 id="bdaDialogTitle" style="margin:0;color:var(--dsw-alias-label-primary)">' + esc(t('createTitle', { title: skillText(s.id, 'name') })) + '</h2>' +
     '</div>' +
     '<p>' + esc(skillText(s.id, 'about')) + '</p>' +
     '<div class="bda-dialog-actions">' +
@@ -1882,6 +2038,7 @@ function openCreateDialog(skillId) {
     (canScaffold ? ('<button type="button" class="bda-btn" data-primary="true" id="createScaffoldBtn">' + esc(t('createBlank')) + '</button>') : '') +
     '</div>'
   );
+  (document.getElementById('createScaffoldBtn') || document.getElementById('sendAgentPromptBtn') || document.getElementById('copyPromptBtn'))?.focus();
   document.getElementById('createCancel').onclick = closeDialog;
   document.getElementById('copyPromptBtn').onclick = async () => {
     try {
@@ -1912,68 +2069,83 @@ function openCreateDialog(skillId) {
 }
 
 function showFilterMenu(anchorEl) {
+  closeMenu(false);
   const rect = anchorEl.getBoundingClientRect();
   const layer = document.getElementById('menuLayer');
+  lastMenuTrigger = anchorEl;
+  anchorEl.setAttribute('aria-expanded', 'true');
   const typeCounts = new Map();
   validArtifacts().forEach((a) => typeCounts.set(a.skill, (typeCounts.get(a.skill) || 0) + 1));
   const sortLabels = { opened: t('sortOpened'), updated: t('sortUpdated'), created: t('sortCreated'), name: t('sortName') };
   const dateLabels = { any: t('any'), today: t('today'), yesterday: t('yesterday'), week: t('week'), month: t('month') };
   const shareLabels = { any: t('any'), shared: t('shared'), private: t('private') };
+  const flipSub = rect.left < 220;
+  const subAttr = flipSub ? ' data-flip="below"' : '';
 
-  layer.innerHTML = '<div class="bda-menu" style="right:' + Math.max(8, window.innerWidth - rect.right) + 'px;top:' + (rect.bottom + 6) + 'px">' +
+  layer.innerHTML = '<div class="bda-menu" role="menu" aria-label="' + esc(t('sortFilter')) + '" style="right:' + Math.max(8, window.innerWidth - rect.right) + 'px;top:' + (rect.bottom + 6) + 'px">' +
     '<div class="bda-menu-row">' +
-    '<button type="button" class="bda-menu-item">' +
-    '<span class="bda-menu-label">' + esc(t('sortBy')) + '</span><span class="bda-menu-value">' + esc(sortLabels[state.filters.sort]) + '</span><span class="bda-menu-chev">' + SVG_ICONS.chevron + '</span>' +
+    '<button type="button" role="menuitem" aria-haspopup="menu" class="bda-menu-item">' +
+    '<span class="bda-menu-label">' + esc(t('sortBy')) + '</span><span class="bda-menu-value">' + esc(sortLabels[state.filters.sort]) + '</span><span class="bda-menu-chev" aria-hidden="true">' + SVG_ICONS.chevron + '</span>' +
     '</button>' +
-    '<div class="bda-submenu">' +
+    '<div class="bda-submenu" role="menu"' + subAttr + '>' +
     Object.entries(sortLabels).map(([k, v]) =>
-      '<button type="button" class="bda-menu-item" data-set-sort="' + k + '"><span class="bda-menu-label">' + esc(v) + '</span>' +
-      (state.filters.sort === k ? '<span class="bda-tick">' + SVG_ICONS.tick + '</span>' : '') + '</button>'
+      '<button type="button" role="menuitemradio" aria-checked="' + (state.filters.sort === k) + '" class="bda-menu-item" data-set-sort="' + k + '"><span class="bda-menu-label">' + esc(v) + '</span>' +
+      (state.filters.sort === k ? '<span class="bda-tick" aria-hidden="true">' + SVG_ICONS.tick + '</span>' : '') + '</button>'
     ).join('') +
     '</div></div>' +
-    '<div class="bda-menu-rule"></div>' +
+    '<div class="bda-menu-rule" role="separator"></div>' +
     '<div class="bda-menu-row">' +
-    '<button type="button" class="bda-menu-item">' +
-    '<span class="bda-menu-label">' + esc(t('type')) + '</span><span class="bda-menu-value">' + esc(state.filters.types.length ? state.filters.types.length + t('selectedSuffix') : t('any')) + '</span><span class="bda-menu-chev">' + SVG_ICONS.chevron + '</span>' +
+    '<button type="button" role="menuitem" aria-haspopup="menu" class="bda-menu-item">' +
+    '<span class="bda-menu-label">' + esc(t('type')) + '</span><span class="bda-menu-value">' + esc(state.filters.types.length ? state.filters.types.length + t('selectedSuffix') : t('any')) + '</span><span class="bda-menu-chev" aria-hidden="true">' + SVG_ICONS.chevron + '</span>' +
     '</button>' +
-    '<div class="bda-submenu">' +
+    '<div class="bda-submenu" role="menu"' + subAttr + '>' +
     SKILLS_CONFIG.map((s) => {
       const on = state.filters.types.includes(s.id);
-      return '<button type="button" class="bda-menu-item" data-toggle-type="' + s.id + '">' +
-        '<span class="bda-check" data-on="' + on + '">' + (on ? SVG_ICONS.tick : '') + '</span>' +
+      return '<button type="button" role="menuitemcheckbox" aria-checked="' + on + '" class="bda-menu-item" data-toggle-type="' + s.id + '">' +
+        '<span class="bda-check" data-on="' + on + '" aria-hidden="true">' + (on ? SVG_ICONS.tick : '') + '</span>' +
         '<span class="bda-menu-label">' + esc(skillText(s.id, 'name')) + '</span>' +
         '<span class="bda-menu-count">' + (typeCounts.get(s.id) || 0) + '</span></button>';
     }).join('') +
     '</div></div>' +
     '<div class="bda-menu-row">' +
-    '<button type="button" class="bda-menu-item">' +
-    '<span class="bda-menu-label">' + esc(t('openedAt')) + '</span><span class="bda-menu-value">' + esc(dateLabels[state.filters.date]) + '</span><span class="bda-menu-chev">' + SVG_ICONS.chevron + '</span>' +
+    '<button type="button" role="menuitem" aria-haspopup="menu" class="bda-menu-item">' +
+    '<span class="bda-menu-label">' + esc(t('openedAt')) + '</span><span class="bda-menu-value">' + esc(dateLabels[state.filters.date]) + '</span><span class="bda-menu-chev" aria-hidden="true">' + SVG_ICONS.chevron + '</span>' +
     '</button>' +
-    '<div class="bda-submenu">' +
+    '<div class="bda-submenu" role="menu"' + subAttr + '>' +
     Object.entries(dateLabels).map(([k, v]) =>
-      '<button type="button" class="bda-menu-item" data-set-date="' + k + '"><span class="bda-menu-label">' + esc(v) + '</span>' +
-      (state.filters.date === k ? '<span class="bda-tick">' + SVG_ICONS.tick + '</span>' : '') + '</button>'
+      '<button type="button" role="menuitemradio" aria-checked="' + (state.filters.date === k) + '" class="bda-menu-item" data-set-date="' + k + '"><span class="bda-menu-label">' + esc(v) + '</span>' +
+      (state.filters.date === k ? '<span class="bda-tick" aria-hidden="true">' + SVG_ICONS.tick + '</span>' : '') + '</button>'
     ).join('') +
     '</div></div>' +
     '<div class="bda-menu-row">' +
-    '<button type="button" class="bda-menu-item">' +
-    '<span class="bda-menu-label">' + esc(t('sharing')) + '</span><span class="bda-menu-value">' + esc(shareLabels[state.filters.sharing]) + '</span><span class="bda-menu-chev">' + SVG_ICONS.chevron + '</span>' +
+    '<button type="button" role="menuitem" aria-haspopup="menu" class="bda-menu-item">' +
+    '<span class="bda-menu-label">' + esc(t('sharing')) + '</span><span class="bda-menu-value">' + esc(shareLabels[state.filters.sharing]) + '</span><span class="bda-menu-chev" aria-hidden="true">' + SVG_ICONS.chevron + '</span>' +
     '</button>' +
-    '<div class="bda-submenu">' +
+    '<div class="bda-submenu" role="menu"' + subAttr + '>' +
     Object.entries(shareLabels).map(([k, v]) =>
-      '<button type="button" class="bda-menu-item" data-set-share="' + k + '"><span class="bda-menu-label">' + esc(v) + '</span>' +
-      (state.filters.sharing === k ? '<span class="bda-tick">' + SVG_ICONS.tick + '</span>' : '') + '</button>'
+      '<button type="button" role="menuitemradio" aria-checked="' + (state.filters.sharing === k) + '" class="bda-menu-item" data-set-share="' + k + '"><span class="bda-menu-label">' + esc(v) + '</span>' +
+      (state.filters.sharing === k ? '<span class="bda-tick" aria-hidden="true">' + SVG_ICONS.tick + '</span>' : '') + '</button>'
     ).join('') +
     '</div></div>' +
-    '<div class="bda-menu-rule"></div>' +
-    '<button type="button" class="bda-menu-item" data-toggle-pinned="true">' +
-    '<span class="bda-menu-label">' + esc(t('pinned')) + '</span>' + (state.filters.pinned ? '<span class="bda-tick">' + SVG_ICONS.tick + '</span>' : '') +
+    '<div class="bda-menu-rule" role="separator"></div>' +
+    '<button type="button" role="menuitemcheckbox" aria-checked="' + state.filters.pinned + '" class="bda-menu-item" data-toggle-pinned="true">' +
+    '<span class="bda-menu-label">' + esc(t('pinned')) + '</span>' + (state.filters.pinned ? '<span class="bda-tick" aria-hidden="true">' + SVG_ICONS.tick + '</span>' : '') +
     '</button>' +
-    (isFilterActive() ? ('<button type="button" class="bda-menu-item" data-clear-filters="true"><span class="bda-menu-label">' + esc(t('clearFilters')) + '</span></button>') : '') +
+    (isFilterActive() ? ('<button type="button" role="menuitem" class="bda-menu-item" data-clear-filters="true"><span class="bda-menu-label">' + esc(t('clearFilters')) + '</span></button>') : '') +
     '</div>';
 
   const menu = layer.querySelector('.bda-menu');
+  clampMenuPosition(menu);
+  bindMenuKeyboard(menu, { focusFirst: true });
   menu.onclick = (e) => {
+    const rowTrigger = e.target.closest('.bda-menu-row > .bda-menu-item');
+    if (rowTrigger && !e.target.closest('.bda-submenu')) {
+      const row = rowTrigger.parentElement;
+      const isOpen = row.getAttribute('data-open') === 'true';
+      menu.querySelectorAll('.bda-menu-row[data-open="true"]').forEach((r) => r.removeAttribute('data-open'));
+      if (!isOpen) row.setAttribute('data-open', 'true');
+      return;
+    }
     const tSort = e.target.closest('[data-set-sort]');
     if (tSort) { state.filters.sort = tSort.getAttribute('data-set-sort'); closeMenu(); renderItems(); return; }
     const tType = e.target.closest('[data-toggle-type]');
@@ -2017,11 +2189,15 @@ function openExamplePreviewModal(example) {
   if (example.html) {
     const preview = document.getElementById('examplePreview');
     const frame = preview.querySelector('iframe');
-    const scale = Math.min(1, (preview.clientWidth || 820) / 1200);
+    const maxPreviewH = Math.max(200, Math.min(460, window.innerHeight - 250));
+    const scale = Math.min(1, (preview.clientWidth || 820) / 1200, maxPreviewH / 750);
+    preview.style.width = Math.round(1200 * scale) + 'px';
     preview.style.height = Math.round(750 * scale) + 'px';
+    preview.style.margin = '0 auto 12px';
     frame.style.transform = 'scale(' + scale + ')';
     frame.srcdoc = example.html;
   }
+  document.getElementById('exampleInstantiateBtn')?.focus();
 }
 
 function renderExamples() {
@@ -2180,7 +2356,8 @@ window.addEventListener('keydown', (e) => {
     qInput.focus();
   } else if (e.key === 'Escape') {
     if (!document.getElementById('dialogScrim').classList.contains('hidden')) closeDialog();
-    else if (document.getElementById('menuLayer').innerHTML) closeMenu();
+    else if (document.getElementById('menuLayer').innerHTML) closeMenu(true);
+    else if (!document.getElementById('editorView').classList.contains('hidden')) backToGallery();
     else if (qInput.value) clearSearchBtn.click();
   }
 });
@@ -2356,7 +2533,7 @@ try {
 </div>
 
 <div id="dialogScrim" class="bda-scrim hidden"></div>
-<div id="toast" class="hidden"></div>
+<div id="toast" class="hidden" role="status" aria-live="polite"></div>
 <div id="menuLayer"></div>
 
 <script>
