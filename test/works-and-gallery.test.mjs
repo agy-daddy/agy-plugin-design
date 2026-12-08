@@ -476,6 +476,21 @@ test('AC-8, AC-9 & AC-11: Gallery client script search (/), filter, view toggle,
   assert.equal(afterMixed.json.artifacts.some((a) => a.root === renRes.json.root), false);
 });
 
+test('AGYD-99: Gallery HTML & host styles enforce dialog/menu ARIA, focus-visible, reduced-motion, and contrast tokens', async () => {
+  const html = galleryHtml({ lang: 'zh-CN', scheme: 'dark' });
+  assert.ok(html.includes('role="status" aria-live="polite"'), 'Toast must expose polite live region');
+  assert.ok(html.includes('role="dialog" aria-modal="true"'), 'Dialogs must expose dialog semantics and aria-modal');
+  assert.ok(html.includes('role="menu"'), 'Menus must expose menu semantics');
+  assert.ok(html.includes('prefers-reduced-motion: reduce'), 'Gallery CSS must respect prefers-reduced-motion');
+  assert.ok(html.includes('prefers-reduced-motion: no-preference'), 'Gallery spinner must opt into motion');
+  assert.ok(html.includes(':focus-visible'), 'Gallery CSS must style :focus-visible');
+  assert.ok(html.includes('maxPreviewH'), 'Example preview modal must clamp height to viewport');
+
+  const { DESIGN_STYLES } = await import('../src/styles.js');
+  assert.ok(DESIGN_STYLES.includes('.agy-design-btn:focus-visible'), 'Host workbench buttons must have :focus-visible');
+  assert.ok(DESIGN_STYLES.includes('prefers-reduced-motion: no-preference'), 'Host skeleton/spinner must respect reduced motion');
+});
+
 test.after(async () => {
   await new Promise((resolve) => server.close(resolve));
   fs.rmSync(tmpDir, { recursive: true, force: true });

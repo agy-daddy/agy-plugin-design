@@ -14,8 +14,13 @@ const DESIGN_STYLES = `
 }
 
 .agy-design-spin {
-  animation: agy-design-spin 0.8s linear infinite;
   transform-origin: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .agy-design-spin {
+    animation: agy-design-spin 0.8s linear infinite;
+  }
 }
 
 .agy-design-workbench {
@@ -106,10 +111,16 @@ const DESIGN_STYLES = `
   align-items: center;
   gap: 5px;
   white-space: nowrap;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
 }
 
 .agy-design-btn:hover {
   border-color: var(--ag-custom-token-accent, var(--ag-token-accent-default, #a78bfa));
+}
+
+.agy-design-btn:focus-visible {
+  outline: 2px solid var(--ag-custom-token-accent, var(--ag-token-accent-default, #a78bfa));
+  outline-offset: 2px;
 }
 
 .agy-design-btn-primary {
@@ -157,7 +168,6 @@ const DESIGN_STYLES = `
   height: 14px;
   border-radius: 8px;
   background: var(--ag-bg-card, rgba(255, 255, 255, 0.06));
-  animation: agy-design-shimmer 1.3s ease-in-out infinite;
 }
 
 .agy-design-skel-grid {
@@ -172,7 +182,13 @@ const DESIGN_STYLES = `
   border-radius: 12px;
   border: 1px solid var(--ag-border-panel, rgba(255, 255, 255, 0.08));
   background: var(--ag-bg-card, rgba(255, 255, 255, 0.04));
-  animation: agy-design-shimmer 1.3s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .agy-design-skel-bar,
+  .agy-design-skel-card {
+    animation: agy-design-shimmer 1.3s ease-in-out infinite;
+  }
 }
 
 .agy-design-error-card {

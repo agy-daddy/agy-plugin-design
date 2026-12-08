@@ -405,6 +405,8 @@ async function mount(ctx, mountOptions = {}) {
     const panel = doc.createElement('div');
     panel.id = 'agy-design-workbench';
     panel.className = 'agy-design-workbench';
+    panel.setAttribute('role', 'region');
+    panel.setAttribute('aria-label', tr(activeLocale, 'workbench.title'));
     panel.setAttribute('data-hidden', 'true');
     panel.setAttribute('data-surface', surface);
     panel.setAttribute('data-agy-design-workbench', 'true');
@@ -433,6 +435,7 @@ async function mount(ctx, mountOptions = {}) {
     externalBtn.type = 'button';
     externalBtn.className = 'agy-design-btn';
     externalBtn.setAttribute('data-agy-action', 'open-external');
+    externalBtn.setAttribute('aria-label', tr(activeLocale, 'workbench.openExternal'));
     externalBtn.textContent = tr(activeLocale, 'workbench.openExternal');
     externalBtn.addEventListener('click', () => {
       if (lastReadyUrl) {
@@ -446,6 +449,7 @@ async function mount(ctx, mountOptions = {}) {
     closeBtn.type = 'button';
     closeBtn.className = 'agy-design-btn';
     closeBtn.setAttribute('data-agy-action', 'close');
+    closeBtn.setAttribute('aria-label', tr(activeLocale, 'workbench.close'));
     closeBtn.textContent = tr(activeLocale, 'workbench.close');
     closeBtn.addEventListener('click', () => hideWorkbench());
 
@@ -549,6 +553,8 @@ async function mount(ctx, mountOptions = {}) {
 
     const status = doc.createElement('div');
     status.className = 'agy-design-skel-status';
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-live', 'polite');
     status.innerHTML = `${SPIN_ICON_SVG}<span>${tr(activeLocale, 'workbench.loading')}</span>`;
 
     const bar1 = doc.createElement('div');
@@ -599,6 +605,7 @@ async function mount(ctx, mountOptions = {}) {
 
     const card = doc.createElement('div');
     card.className = 'agy-design-error-card';
+    card.setAttribute('role', 'alert');
     card.setAttribute('data-error-code', String(res?.code || 'ERROR'));
 
     const title = doc.createElement('div');
