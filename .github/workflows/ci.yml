@@ -78,3 +78,28 @@ jobs:
 
       - name: Run browser E2E tests
         run: npm run test:e2e
+
+  typecheck:
+    name: Typecheck (ubuntu-latest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agy-plugin-design
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v5
+        with:
+          path: agy-plugin-design
+
+      - name: Setup Node.js 22.x
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22.x'
+          cache: 'npm'
+          cache-dependency-path: agy-plugin-design/package-lock.json
+
+      - name: Install devDependencies
+        run: npm ci
+
+      - name: Run typecheck
+        run: npm run typecheck

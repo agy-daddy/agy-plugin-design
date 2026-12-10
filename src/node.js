@@ -116,7 +116,8 @@ function httpRequestJson(port, method, reqPath, bodyObj = null, timeoutMs = 800)
       resolve({ ok: false, code: 'TIMEOUT', error: 'Request timed out' });
     });
     req.on('error', (err) => {
-      resolve({ ok: false, code: err?.code || 'ERR_HTTP', error: err?.message || String(err) });
+      const errCode = /** @type {NodeJS.ErrnoException} */ (err)?.code;
+      resolve({ ok: false, code: errCode || 'ERR_HTTP', error: err?.message || String(err) });
     });
     if (payload !== null) req.write(payload);
     req.end();
@@ -457,8 +458,9 @@ async function activate(host, options = {}) {
           galleryChildPort = null;
         }
       });
-      child.on('message', (msg) => {
-        if (!msg || typeof msg !== 'object') return;
+      child.on('message', (rawMsg) => {
+        if (!rawMsg || typeof rawMsg !== 'object') return;
+        const msg = /** @type {Record<string, any>} */ (rawMsg);
         if (msg.type === 'prompt-request' && msg.starter) {
           try {
             host?.events?.emit?.('design:prompt-request@1', {
@@ -611,6 +613,10 @@ async function activate(host, options = {}) {
       return await resolveAndPersistWorkspace(clickCtx);
     },
 
+    /**
+     * @param {Record<string, any>} [clickCtx]
+     * @returns {Promise<{ ok: true, url: string, port: number, warm: boolean, hostLocale: string, workspaceRoot: string, workspaceName: string, warning?: { code: any, message: any } } | { ok: false, code: any, reason?: any, path?: any, port?: number, error: string, hostLocale: string, workspaceRoot: string, workspaceName: string }>}
+     */
     async prepareWorkbench(clickCtx = {}) {
       const ws = await resolveAndPersistWorkspace(clickCtx);
       // 远程工作区与受保护路径明确拦截，绝不进入可创建/写盘流程
