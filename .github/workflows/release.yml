@@ -1,0 +1,333 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.3.0 or v0.3.0-rc.1)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Dry run without creating GitHub Release'
+        required: false
+        type: boolean
+        default: true
+  pull_request:
+    types:
+      - closed
+    branches:
+      - main
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: release-${{ github.event_name }}-${{ github.ref }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Validate & Prepare Release
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name != 'pull_request' ||
+      (
+        github.event.pull_request.merged == true &&
+        github.event.pull_request.base.ref == 'main' &&
+        contains(github.event.pull_request.labels.*.name, 'release')
+      )
+    outputs:
+      should_release: ${{ steps.guard.outputs.should_release }}
+      tag: ${{ steps.guard.outputs.tag }}
+      version: ${{ steps.guard.outputs.version }}
+      dry_run: ${{ steps.guard.outputs.dry_run }}
+      is_prerelease: ${{ steps.guard.outputs.is_prerelease }}
+      target_sha: ${{ steps.guard.outputs.target_sha }}
+    steps:
+      - name: Checkout target commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Setup Node.js 22.x
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22.x'
+
+      - name: Enforce release guards & resolve metadata
+        id: guard
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          TARGET_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || github.sha }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          PR_MERGED: ${{ github.event.pull_request.merged }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const { execFileSync } = require('node:child_process');
+
+          const SEMVER_TAG_RE = /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?)$/;
+
+          function setOutput(name, value) {
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${String(value)}\n`);
+          }
+
+          function fail(msg) {
+            console.error(`::error::${msg}`);
+            process.exit(1);
+          }
+
+          const eventName = process.env.EVENT_NAME;
+          let tag = '';
+          let dryRun = 'false';
+
+          if (eventName === 'pull_request') {
+            if (process.env.PR_MERGED !== 'true') {
+              console.log('PR was not merged; skipping release.');
+              setOutput('should_release', 'false');
+              process.exit(0);
+            }
+            if (process.env.PR_BASE_REF !== 'main') {
+              console.log(`PR base ref is ${process.env.PR_BASE_REF}, not main; skipping release.`);
+              setOutput('should_release', 'false');
+              process.exit(0);
+            }
+            const labels = JSON.parse(process.env.PR_LABELS_JSON || '[]');
+            if (!labels.includes('release')) {
+              console.log('PR does not carry the "release" label; skipping release.');
+              setOutput('should_release', 'false');
+              process.exit(0);
+            }
+
+            const body = process.env.PR_BODY || '';
+            const title = process.env.PR_TITLE || '';
+            const bodyMatch = body.match(/^Release-Tag:\s*(\S+)/im);
+            const titleMatch = title.match(/^chore\(release\):\s*(\S+)/i);
+            tag = (bodyMatch && bodyMatch[1]) || (titleMatch && titleMatch[1]) || '';
+            if (!tag) {
+              fail('Release PR must specify "Release-Tag: vX.Y.Z" in PR body or "chore(release): vX.Y.Z" in PR title.');
+            }
+          } else if (eventName === 'push') {
+            tag = process.env.REF_NAME || '';
+          } else if (eventName === 'workflow_dispatch') {
+            tag = (process.env.INPUT_TAG || '').trim();
+            dryRun = process.env.INPUT_DRY_RUN === 'true' ? 'true' : 'false';
+          } else {
+            fail(`Unsupported event: ${eventName}`);
+          }
+
+          const match = SEMVER_TAG_RE.exec(tag);
+          if (!match) {
+            fail(`Invalid release tag "${tag}". Expected vX.Y.Z (optional prerelease/build).`);
+          }
+          const version = match[1];
+
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const manifest = JSON.parse(fs.readFileSync('agy-plugin.json', 'utf8'));
+          if (pkg.version !== version || manifest.version !== version) {
+            fail(
+              `Version mismatch: tag=${tag} (${version}), package.json=${pkg.version}, agy-plugin.json=${manifest.version}`
+            );
+          }
+
+          if (eventName === 'pull_request') {
+            const existing = execFileSync('git', ['ls-remote', '--tags', 'origin', `refs/tags/${tag}`], {
+              encoding: 'utf8'
+            }).trim();
+            if (existing) {
+              console.log(`::notice::Remote tag ${tag} already exists; skipping duplicate release.`);
+              setOutput('should_release', 'false');
+              process.exit(0);
+            }
+          }
+
+          const isPrerelease = /-(alpha|beta|rc)\./i.test(tag) ? 'true' : 'false';
+          setOutput('should_release', 'true');
+          setOutput('tag', tag);
+          setOutput('version', version);
+          setOutput('dry_run', dryRun);
+          setOutput('is_prerelease', isPrerelease);
+          setOutput('target_sha', process.env.TARGET_SHA);
+          console.log(`Release guard passed: tag=${tag}, version=${version}, dry_run=${dryRun}, prerelease=${isPrerelease}`);
+          EOF
+
+      - name: Create and push annotated tag for merged Release PR
+        if: github.event_name == 'pull_request' && steps.guard.outputs.should_release == 'true'
+        env:
+          TAG: ${{ steps.guard.outputs.tag }}
+          TARGET_SHA: ${{ steps.guard.outputs.target_sha }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${TAG}" "${TARGET_SHA}" -m "Release ${TAG}"
+          git push origin "refs/tags/${TAG}"
+
+  release:
+    name: Verify, Package & Publish GitHub Release
+    needs: prepare
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agy-plugin-design
+    steps:
+      - name: Checkout plugin at release commit
+        uses: actions/checkout@v5
+        with:
+          path: agy-plugin-design
+          ref: ${{ needs.prepare.outputs.target_sha }}
+
+      - name: Checkout agy-daddy host
+        uses: actions/checkout@v5
+        with:
+          repository: agy-daddy/agy-daddy
+          path: agy-daddy
+
+      - name: Setup Node.js 22.x
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22.x'
+
+      - name: Verify manifest, locales, gates and vendor integrity
+        run: node scripts/verify.js
+        env:
+          AGY_DADDY_HOST_DIR: ${{ github.workspace }}/agy-daddy/agy-daddy-host
+
+      - name: Run tests
+        run: npm test
+        env:
+          AGY_DADDY_HOST_DIR: ${{ github.workspace }}/agy-daddy/agy-daddy-host
+
+      - name: Verify version match and package tarball
+        id: pkg
+        env:
+          TARGET_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const crypto = require('node:crypto');
+
+          const targetVersion = process.env.TARGET_VERSION;
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const manBuf = fs.readFileSync('agy-plugin.json');
+          const manifest = JSON.parse(manBuf.toString('utf8'));
+
+          if (pkg.version !== targetVersion || manifest.version !== targetVersion) {
+            console.error(`Version mismatch: expected=${targetVersion}, package.json=${pkg.version}, agy-plugin.json=${manifest.version}`);
+            process.exit(1);
+          }
+
+          const manifestSha512 = `sha512-${crypto.createHash('sha512').update(manBuf).digest('base64')}`;
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `manifest_sha512=${manifestSha512}\n`);
+          EOF
+
+          npm run package
+
+          ARCHIVE="dist/agy-plugin-design-${TARGET_VERSION}.tar.gz"
+          SHA_FILE="${ARCHIVE}.sha512"
+          test -f "${ARCHIVE}"
+          test -f "${SHA_FILE}"
+          (cd dist && sha512sum -c "agy-plugin-design-${TARGET_VERSION}.tar.gz.sha512")
+
+          TARBALL_SHA512_BASE64="$(node -e "
+            const fs = require('node:fs');
+            const crypto = require('node:crypto');
+            const buf = fs.readFileSync(process.argv[1]);
+            console.log('sha512-' + crypto.createHash('sha512').update(buf).digest('base64'));
+          " "${ARCHIVE}")"
+          echo "tarball_sha512=${TARBALL_SHA512_BASE64}" >> "$GITHUB_OUTPUT"
+          echo "archive_path=${ARCHIVE}" >> "$GITHUB_OUTPUT"
+          echo "sha_path=${SHA_FILE}" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        if: needs.prepare.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TARGET_SHA: ${{ needs.prepare.outputs.target_sha }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+          MANIFEST_SHA512: ${{ steps.pkg.outputs.manifest_sha512 }}
+          TARBALL_SHA512: ${{ steps.pkg.outputs.tarball_sha512 }}
+          ARCHIVE_PATH: ${{ steps.pkg.outputs.archive_path }}
+          SHA_PATH: ${{ steps.pkg.outputs.sha_path }}
+        run: |
+          PRERELEASE_FLAG=""
+          if [ "${IS_PRERELEASE}" = "true" ]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+
+          SUMMARY_FILE="$(mktemp)"
+          cat > "${SUMMARY_FILE}" <<EOF
+
+          ---
+          ### Registry Metadata
+          - \`version\`: \`${VERSION}\`
+          - \`ref\`: \`${TAG}\` (${TARGET_SHA})
+          - \`manifestSha512\`: \`${MANIFEST_SHA512}\`
+          - \`tarballSha512\`: \`${TARBALL_SHA512}\`
+          EOF
+
+          NOTES_FILE="$(mktemp)"
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+              -f tag_name="${TAG}" \
+              -f target_commitish="${TARGET_SHA}" \
+              --jq '.body' > "${NOTES_FILE}" 2>/dev/null; then
+            cat "${SUMMARY_FILE}" >> "${NOTES_FILE}"
+            gh release create "${TAG}" \
+              "${ARCHIVE_PATH}" \
+              "${SHA_PATH}" \
+              --title "${TAG} - Agy Design Studio" \
+              ${PRERELEASE_FLAG} \
+              --notes-file "${NOTES_FILE}"
+          else
+            gh release create "${TAG}" \
+              "${ARCHIVE_PATH}" \
+              "${SHA_PATH}" \
+              --title "${TAG} - Agy Design Studio" \
+              ${PRERELEASE_FLAG} \
+              --generate-notes \
+              --notes "$(cat "${SUMMARY_FILE}")"
+          fi
+          rm -f "${SUMMARY_FILE}" "${NOTES_FILE}"
+
+      - name: Send optional Gotify notification
+        if: always() && needs.prepare.outputs.dry_run != 'true'
+        env:
+          GOTIFY_URL: ${{ secrets.GOTIFY_URL }}
+          GOTIFY_TOKEN: ${{ secrets.GOTIFY_TOKEN }}
+          JOB_STATUS: ${{ job.status }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "${GOTIFY_URL}" ] || [ -z "${GOTIFY_TOKEN}" ]; then
+            echo "Gotify secrets not configured; skipping notification."
+            exit 0
+          fi
+
+          if [ "${JOB_STATUS}" = "success" ]; then
+            TITLE="[Release] ${REPO} ${TAG} 发布成功"
+            PRIORITY=5
+          else
+            TITLE="[Release] ${REPO} ${TAG} 发布失败 (${JOB_STATUS})"
+            PRIORITY=8
+          fi
+          MESSAGE="Tag: ${TAG}\nStatus: ${JOB_STATUS}\nRun: ${RUN_URL}"
+
+          curl -fsS -X POST "${GOTIFY_URL%/}/message" \
+            -H "X-Gotify-Key: ${GOTIFY_TOKEN}" \
+            -F "title=${TITLE}" \
+            -F "message=${MESSAGE}" \
+            -F "priority=${PRIORITY}" || echo "::warning::Gotify notification failed"
