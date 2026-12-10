@@ -57,3 +57,24 @@ jobs:
         run: npm test
         env:
           AGY_DADDY_HOST_DIR: ${{ github.workspace }}/agy-daddy/agy-daddy-host
+
+  e2e:
+    name: Browser E2E (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: agy-plugin-design
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v5
+        with:
+          path: agy-plugin-design
+
+      - name: Setup Node.js 22.x
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22.x'
+
+      - name: Run browser E2E tests
+        run: npm run test:e2e
