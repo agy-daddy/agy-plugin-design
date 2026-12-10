@@ -146,6 +146,19 @@ npm test
 bash bin/package.sh
 ```
 
+## Milestone 自动发版约定
+
+本仓库仅通过 **GitHub Release 附件**（`agy-plugin-design-<version>.tar.gz` 与 `.sha512`）发布，**不发布到 npm**：
+
+1. **Milestone 命名**：GitHub Milestone 标题使用标准 semver tag 格式（如 `v0.3.0` 或 `v0.3.0-rc.1`）。
+2. **版本同步脚本**：使用 `npm run release:bump -- <tag-or-version> [--dry-run]`（即 `node scripts/release-bump.js`）同步更新 `package.json` 与 `agy-plugin.json` 的 `version`，并输出 `agy-plugin.json` 的 `manifestSha512` 摘要。
+3. **Release PR 规范**：
+   - PR 必须打上 `release` 标签（base 分支为 `main`）；
+   - PR 正文包含固定行 `Release-Tag: <tag>`（优先），或 PR 标题使用 `chore(release): <tag>`；
+   - 合并后 `package.json` 与 `agy-plugin.json` 的 `version` 必须与 `<tag>` 去掉 `v` 前缀后完全一致。
+4. **自动打 tag 与发版**：Release PR 合并到 `main` 且通过 `.github/workflows/release.yml` 全部 5 重守卫后，Actions 会自动在合并提交打 annotated tag、执行全量校验与打包，并创建 GitHub Release 上传 `.tar.gz` 与 `.tar.gz.sha512` 附件（附加 `version`、`ref`、`manifestSha512`、`tarballSha512` 元数据；如仓库配置了 `GOTIFY_URL` / `GOTIFY_TOKEN` Secret 还会发送结果通知）。
+
+
 ## 许可证
 
 Mixed. 插件自有宿主适配层、Gallery 服务与工具代码采用 **MIT License**（见 [LICENSE](LICENSE)）；`vendor/baoyu-design/` 包含 Anthropic 衍生技能说明、编辑器资产及 `anthropicons` 字体，仍归 Anthropic, PBC 所有且不适用 MIT 许可。完整三层权利声明见 [NOTICE.md](NOTICE.md)。
