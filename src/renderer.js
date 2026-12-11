@@ -313,7 +313,7 @@ async function mount(ctx, mountOptions = {}) {
     const { auxRoot } = findAuxSidebarElements();
     if (!auxRoot) return false;
     if (isAuxCollapsed(auxRoot)) {
-      const toggleBtn = doc?.querySelector?.('[data-testid="toggle-aux-sidebar"]');
+      const toggleBtn = /** @type {HTMLElement | null} */ (doc?.querySelector?.('[data-testid="toggle-aux-sidebar"]'));
       if (toggleBtn && typeof toggleBtn.click === 'function') {
         autoOpenedAuxSidebar = true;
         toggleBtn.click();
@@ -378,7 +378,7 @@ async function mount(ctx, mountOptions = {}) {
         auxHostEl.querySelector?.('.agy-aux-tab[aria-selected="true"], [data-active="true"]')
       );
       if (!hasOtherActiveTab && !isAuxCollapsed(auxHostEl)) {
-        const toggleBtn = doc?.querySelector?.('[data-testid="toggle-aux-sidebar"]');
+        const toggleBtn = /** @type {HTMLElement | null} */ (doc?.querySelector?.('[data-testid="toggle-aux-sidebar"]'));
         if (toggleBtn && typeof toggleBtn.click === 'function') {
           toggleBtn.click();
         }

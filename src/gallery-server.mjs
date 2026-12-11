@@ -975,8 +975,9 @@ let promptSeq = 0;
 const pendingPromptReplies = new Map();
 
 if (typeof process.on === 'function') {
-  process.on('message', (msg) => {
-    if (!msg || typeof msg !== 'object') return;
+  process.on('message', (rawMsg) => {
+    if (!rawMsg || typeof rawMsg !== 'object') return;
+    const msg = /** @type {Record<string, any>} */ (rawMsg);
     if (msg.type === 'prompt-reply' && pendingPromptReplies.has(msg.reqId)) {
       const entry = pendingPromptReplies.get(msg.reqId);
       pendingPromptReplies.delete(msg.reqId);
