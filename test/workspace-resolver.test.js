@@ -184,23 +184,54 @@ test('normalizes Windows file:///c%3A URIs, single-slash file:/, double encoding
   assert.equal(winValid.ok, true);
   assert.equal(winValid.workspaceRoot, 'c:\\Users\\Alice\\My App');
 
-  // Local directory with spaces, Chinese characters, and # / ? characters
-  const specialDir = path.join(tmpBase, '中文 目录#1?v=2');
-  fs.mkdirSync(specialDir, { recursive: true });
-  const realSpecial = fs.realpathSync.native ? fs.realpathSync.native(specialDir) : fs.realpathSync(specialDir);
+  // Local directory with spaces, Chinese characters, and # / ? characters.
+  // '#' and '?' are illegal in NTFS file names, so this case uses an in-memory
+  // fs mock instead of touching disk; it must stay runnable on windows-latest.
+  // A virtual win32 drive keeps path.win32.resolve deterministic on every host.
+  const specialName = '中文 目录#1?v=2';
+  const specialDir = 'C:\\Users\\Alice\\中文 目录#1?v=2';
+  // NTFS accepts both separators and is case-insensitive; mirror that here.
+  const winKey = (p) => String(p || '').replace(/\\/g, '/').toLowerCase();
+  const specialKey = winKey(specialDir);
+  const virtualOpts = {
+    platform: 'win32',
+    existsSync: (p) => winKey(p) === specialKey,
+    statSync: () => ({ isDirectory: () => true, isFile: () => false }),
+    realpathSync: (p) => p
+  };
 
   assert.equal(
-    normalizeWorkspaceUri(`file:/${specialDir.replace(/^\//, '')}`),
+    normalizeWorkspaceUri(`file:/C:/Users/Alice/${specialName}`, virtualOpts),
     specialDir
   );
-  const doubleEncoded = `file://${encodeURI(tmpBase)}/${encodeURIComponent(encodeURIComponent('中文 目录#1?v=2'))}`;
-  const vDouble = validateWorkspacePath(doubleEncoded);
+  const doubleEncoded = `file:///C:/Users/Alice/${encodeURIComponent(encodeURIComponent(specialName))}`;
+  const vDouble = validateWorkspacePath(doubleEncoded, virtualOpts);
   assert.equal(vDouble.ok, true);
-  assert.equal(vDouble.workspaceRoot, realSpecial);
+  assert.equal(vDouble.workspaceRoot, specialDir);
 
-  const vHash = validateWorkspacePath(`file://${specialDir}`);
+  const vHash = validateWorkspacePath(`file://${specialDir}`, virtualOpts);
   assert.equal(vHash.ok, true);
-  assert.equal(vHash.workspaceRoot, realSpecial);
+  assert.equal(vHash.workspaceRoot, specialDir);
+
+  // Real-disk coverage for the same branch, only on filesystems where '#' / '?'
+  // are legal in file names. Detected by actually trying, so windows-latest and
+  // any other restrictive filesystem skip this block instead of failing on ENOENT.
+  const realSpecialDir = path.join(tmpBase, specialName);
+  let diskSupportsHashQuery = false;
+  try {
+    fs.mkdirSync(realSpecialDir, { recursive: true });
+    diskSupportsHashQuery = true;
+  } catch {}
+  if (diskSupportsHashQuery) {
+    const realSpecial = fs.realpathSync.native ? fs.realpathSync.native(realSpecialDir) : fs.realpathSync(realSpecialDir);
+    const realDoubleEncoded = `file://${encodeURI(tmpBase)}/${encodeURIComponent(encodeURIComponent(specialName))}`;
+    const vRealDouble = validateWorkspacePath(realDoubleEncoded);
+    assert.equal(vRealDouble.ok, true);
+    assert.equal(vRealDouble.workspaceRoot, realSpecial);
+    const vRealHash = validateWorkspacePath(`file://${realSpecialDir}`);
+    assert.equal(vRealHash.ok, true);
+    assert.equal(vRealHash.workspaceRoot, realSpecial);
+  }
 });
 
 test('resolves local .code-workspace file to first valid folder or parent dir and enforces forbidden guard', () => {
