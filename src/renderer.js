@@ -40,7 +40,7 @@ function normalizeSettings(raw = {}) {
 function isAbsoluteWorkspaceHint(raw) {
   const s = String(raw || '').trim();
   if (!s || s.length > 512) return false;
-  if (/^file:\/\//i.test(s)) return true;
+  if (/^file:(?:\/\/|\/)/i.test(s)) return true;
   if (/^(?:vscode-remote|ssh-remote|dev-container|attached-container|wsl\+):/i.test(s)) return true;
   if (/^[A-Za-z]:[\\/]/.test(s)) return true;
   if (s.startsWith('/') && !s.startsWith('//') && s.length > 1) return true;
@@ -88,6 +88,13 @@ function collectWorkspaceContext(ctx, docRef, contextCascadeId = '') {
     if (domPaths.length < 8) domPaths.push(s);
   };
 
+  const titlebarPaths = [];
+  const pushTitlebarPath = (raw) => {
+    const s = String(raw || '').trim();
+    if (!isAbsoluteWorkspaceHint(s) || domPaths.includes(s) || titlebarPaths.includes(s)) return;
+    if (titlebarPaths.length < 8) titlebarPaths.push(s);
+  };
+
   if (typeof doc?.querySelectorAll === 'function') {
     try {
       const wsNodes = doc.querySelectorAll('[data-workspace-path], [data-workspace-uri], [data-project-path], [data-cwd]');
@@ -101,8 +108,8 @@ function collectWorkspaceContext(ctx, docRef, contextCascadeId = '') {
       const titlebarEls = doc.querySelectorAll('[class*="@container/titlebar"] [title], [class*="@container/titlebar"] [aria-label]');
       for (const el of Array.from(titlebarEls || [])) {
         if (typeof el?.closest === 'function' && el.closest('#agy-daddy-host')) continue;
-        pushDomPath(el?.getAttribute?.('title'));
-        pushDomPath(el?.getAttribute?.('aria-label'));
+        pushTitlebarPath(el?.getAttribute?.('title'));
+        pushTitlebarPath(el?.getAttribute?.('aria-label'));
       }
     } catch {}
   }
@@ -153,6 +160,7 @@ function collectWorkspaceContext(ctx, docRef, contextCascadeId = '') {
       pageTitle,
       activeConversationTitle,
       domPaths,
+      titlebarPaths,
       titlebarTexts,
       workspaceNameHints
     }
@@ -645,6 +653,15 @@ async function mount(ctx, mountOptions = {}) {
 
     card.appendChild(title);
     card.appendChild(msg);
+    const rawPath = typeof res?.path === 'string' ? res.path.trim() : '';
+    if (rawPath && (res?.code === 'REMOTE_OR_UNMOUNTED' || res?.code === 'FORBIDDEN_WORKSPACE_PATH')) {
+      const pathEl = doc.createElement('div');
+      pathEl.className = 'agy-design-error-path';
+      pathEl.setAttribute('data-error-path', 'true');
+      const truncatedPath = rawPath.length > 240 ? `${rawPath.slice(0, 237)}...` : rawPath;
+      pathEl.textContent = res?.source ? `${truncatedPath} (${res.source})` : truncatedPath;
+      card.appendChild(pathEl);
+    }
     card.appendChild(actions);
     workbenchBody.appendChild(card);
   }

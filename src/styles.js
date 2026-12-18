@@ -214,6 +214,18 @@ const DESIGN_STYLES = `
   color: var(--ag-text-secondary, #a1a1aa);
 }
 
+.agy-design-error-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  word-break: break-all;
+  padding: 6px 10px;
+  border-radius: 6px;
+  color: var(--ag-text-secondary, #a1a1aa);
+  background: var(--ag-bg-subtle, rgba(255, 255, 255, 0.06));
+  border: 1px solid var(--ag-border-panel, rgba(255, 255, 255, 0.12));
+}
+
 .agy-design-error-actions {
   display: flex;
   flex-wrap: wrap;

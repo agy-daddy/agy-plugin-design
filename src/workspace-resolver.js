@@ -109,6 +109,28 @@ function isRemoteWorkspaceUri(raw) {
   return false;
 }
 
+function stripLeadingDriveSlash(s) {
+  return String(s || '').replace(/^\/+([A-Za-z]:(?:[\\/]|$))/, '$1');
+}
+
+function stripFileSchemeRaw(raw) {
+  let s = String(raw || '').trim();
+  if (/^file:\/\/localhost\//i.test(s)) {
+    s = s.slice('file://localhost'.length);
+  } else if (/^file:\/\/\//i.test(s)) {
+    s = s.slice('file://'.length);
+  } else if (/^file:\/\//i.test(s)) {
+    s = s.slice('file://'.length);
+    if (/^localhost\//i.test(s)) s = s.slice('localhost'.length);
+  } else if (/^file:\//i.test(s)) {
+    s = s.slice('file:'.length);
+  }
+  if (PERCENT_ENCODED_RE.test(s)) {
+    try { s = decodeURIComponent(s); } catch {}
+  }
+  return stripLeadingDriveSlash(s);
+}
+
 function normalizeWorkspaceUri(raw, options = {}) {
   if (typeof raw !== 'string') return '';
   let s = raw.trim();
@@ -116,22 +138,26 @@ function normalizeWorkspaceUri(raw, options = {}) {
   if (isRemoteWorkspaceUri(s)) return '';
 
   const existsFn = typeof options.existsSync === 'function' ? options.existsSync : fs.existsSync;
+  const targetPlatform = options.platform || process.platform;
+  const pathMod = targetPlatform === 'win32' ? path.win32 : path;
 
-  let fromFileUrl = false;
-  if (/^file:\/\//i.test(s)) {
-    fromFileUrl = true;
+  if (/^file:/i.test(s)) {
+    const rawDirect = stripFileSchemeRaw(s);
+    const hasHashOrQuery = /[?#]/.test(s);
+    let urlParsed = '';
     try {
-      s = url.fileURLToPath(s);
+      urlParsed = stripLeadingDriveSlash(url.fileURLToPath(s, { windows: targetPlatform === 'win32' }));
     } catch {
-      s = s.replace(/^file:\/\//i, '');
-      if (/^localhost\//i.test(s)) s = s.slice('localhost'.length);
-      if (PERCENT_ENCODED_RE.test(s)) {
-        try { s = decodeURIComponent(s); } catch {}
-      }
+      urlParsed = '';
+    }
+    if (urlParsed && (!hasHashOrQuery || existsFn(urlParsed) || !existsFn(rawDirect))) {
+      s = urlParsed;
+    } else {
+      s = rawDirect;
     }
   }
 
-  if (!fromFileUrl && PERCENT_ENCODED_RE.test(s)) {
+  if (PERCENT_ENCODED_RE.test(s)) {
     try {
       if (!existsFn(s)) {
         const decoded = decodeURIComponent(s);
@@ -140,16 +166,21 @@ function normalizeWorkspaceUri(raw, options = {}) {
     } catch {}
   }
 
+  s = stripLeadingDriveSlash(s);
+
   const home = options.homeDir || os.homedir();
   if (s === '~') s = home;
-  else if (s.startsWith('~/') || s.startsWith('~\\')) s = path.join(home, s.slice(2));
+  else if (s.startsWith('~/') || s.startsWith('~\\')) s = pathMod.join(home, s.slice(2));
 
   if (!s || s.includes('\0')) return '';
-  if (WINDOWS_DRIVE_RE.test(s) && (options.platform || process.platform) !== 'win32') {
+  if (WINDOWS_DRIVE_RE.test(s)) {
+    if (targetPlatform === 'win32') {
+      return path.win32.resolve(s);
+    }
     const slashed = s.replace(/\\/g, '/').replace(/\/{2,}/g, '/');
     return slashed.length > 3 ? slashed.replace(/\/+$/, '') : slashed;
   }
-  return path.resolve(s);
+  return pathMod.resolve(s);
 }
 
 function isForbiddenWorkspacePath(targetPath, options = {}) {
@@ -217,6 +248,56 @@ function isForbiddenWorkspacePath(targetPath, options = {}) {
   return false;
 }
 
+function parseCodeWorkspaceJson(rawText) {
+  try {
+    return JSON.parse(rawText);
+  } catch {
+    // Strip JSONC comments and trailing commas outside string literals
+    const stripped = String(rawText || '')
+      .replace(/\\"|"(?:\\"|[^"])*"|(\/\/.*|\/\*[\s\S]*?\*\/)/g, (m, c) => (c ? '' : m))
+      .replace(/,\s*([}\]])/g, '$1');
+    return JSON.parse(stripped);
+  }
+}
+
+function resolveCodeWorkspaceFile(filePath, options, existsFn, statFn) {
+  const targetPlatform = options.platform || process.platform;
+  const pathMod = targetPlatform === 'win32' ? path.win32 : path;
+  const readFn = typeof options.readFileSync === 'function' ? options.readFileSync : fs.readFileSync;
+  const baseDir = pathMod.dirname(filePath);
+  const candidates = [];
+
+  try {
+    const rawText = readFn(filePath, 'utf8');
+    const parsed = parseCodeWorkspaceJson(rawText);
+    if (parsed && Array.isArray(parsed.folders)) {
+      for (const folder of parsed.folders) {
+        if (!folder || typeof folder !== 'object') continue;
+        if (typeof folder.path === 'string' && folder.path.trim()) {
+          candidates.push(pathMod.resolve(baseDir, folder.path.trim()));
+        } else if (typeof folder.uri === 'string' && folder.uri.trim() && !isRemoteWorkspaceUri(folder.uri)) {
+          const norm = normalizeWorkspaceUri(folder.uri, options);
+          if (norm) candidates.push(norm);
+        }
+      }
+    }
+  } catch {}
+
+  candidates.push(baseDir);
+
+  for (const cand of candidates) {
+    try {
+      if (!existsFn(cand) || !statFn(cand).isDirectory()) continue;
+      const realCand = safeRealPath(cand, options.realpathSync) || cand;
+      if (!isForbiddenWorkspacePath(realCand, options)) {
+        return { ok: true, workspaceRoot: realCand };
+      }
+      return { ok: false, forbiddenPath: realCand };
+    } catch {}
+  }
+  return null;
+}
+
 function validateWorkspacePath(rawInput, options = {}) {
   const raw = String(rawInput || '').trim();
   if (!raw) {
@@ -255,10 +336,39 @@ function validateWorkspacePath(rawInput, options = {}) {
   const existsFn = typeof options.existsSync === 'function' ? options.existsSync : fs.existsSync;
   const statFn = typeof options.statSync === 'function' ? options.statSync : fs.statSync;
   let isDir = false;
+  let isWorkspaceFile = false;
   try {
-    isDir = Boolean(existsFn(normalized) && statFn(normalized).isDirectory());
+    if (existsFn(normalized)) {
+      const st = statFn(normalized);
+      isDir = Boolean(st.isDirectory());
+      if (!isDir && normalized.toLowerCase().endsWith('.code-workspace') && st.isFile()) {
+        isWorkspaceFile = true;
+      }
+    }
   } catch {
     isDir = false;
+  }
+
+  if (isWorkspaceFile) {
+    const resolvedWs = resolveCodeWorkspaceFile(normalized, options, existsFn, statFn);
+    if (resolvedWs && resolvedWs.ok) {
+      return {
+        ok: true,
+        reason: '',
+        workspaceRoot: resolvedWs.workspaceRoot,
+        workspaceName: path.basename(resolvedWs.workspaceRoot) || resolvedWs.workspaceRoot
+      };
+    }
+    if (resolvedWs && resolvedWs.forbiddenPath) {
+      return {
+        ok: false,
+        reason: 'FORBIDDEN_WORKSPACE_PATH',
+        path: resolvedWs.forbiddenPath,
+        workspaceRoot: '',
+        workspaceName: '',
+        message: `当前工作区为插件安装目录或受保护系统路径（${resolvedWs.forbiddenPath}），请切换到业务项目工作区后再创建设计作品。`
+      };
+    }
   }
 
   if (!isDir) {
@@ -313,22 +423,34 @@ function extractRawWorkspaceCandidates(traj) {
         push(item);
       } else if (item && typeof item === 'object') {
         push(item.workspaceFolderAbsoluteUri);
+        push(item.workspaceFolderPath);
         push(item.workspacePath);
+        push(item.folderUri);
+        push(item.workspaceUri);
         push(item.rootUri);
         push(item.uri);
         push(item.path);
+        push(item.gitRootAbsoluteUri);
         if (Array.isArray(item.workspaceUris)) {
           for (const u of item.workspaceUris) push(u);
         }
       }
     }
   }
-  if (Array.isArray(traj.workspaceUris)) {
-    for (const u of traj.workspaceUris) push(u);
+  for (const scope of [traj, traj.metadata, traj.trajectory]) {
+    if (!scope || typeof scope !== 'object') continue;
+    if (Array.isArray(scope.workspaceUris)) {
+      for (const u of scope.workspaceUris) push(u);
+    }
+    push(scope.workspaceFolderAbsoluteUri);
+    push(scope.workspaceFolderPath);
+    push(scope.workspacePath);
+    push(scope.folderUri);
+    push(scope.workspaceUri);
+    push(scope.rootUri);
+    push(scope.gitRootAbsoluteUri);
+    push(scope.cwd);
   }
-  push(traj.workspaceFolderAbsoluteUri);
-  push(traj.workspacePath);
-  push(traj.cwd);
   return rawList;
 }
 
@@ -391,6 +513,34 @@ function extractTitleCandidates(hints = {}) {
   return out;
 }
 
+function isHardWorkspaceRejection(res) {
+  if (!res || res.ok) return false;
+  if (res.reason === 'FORBIDDEN_WORKSPACE_PATH') return true;
+  if (res.reason === 'REMOTE_OR_UNMOUNTED' && res.path && isRemoteWorkspaceUri(res.path)) return true;
+  return false;
+}
+
+function extractCandidateBasenames(raw, options = {}) {
+  const names = new Set();
+  const norm = normalizeWorkspaceUri(raw, options);
+  const baseTarget = norm || String(raw || '').replace(/\/+$/, '');
+  const base = path.basename(baseTarget).toLowerCase();
+  if (base) {
+    names.add(base);
+    if (base.endsWith('.code-workspace')) {
+      const stem = base.slice(0, -'.code-workspace'.length);
+      if (stem) names.add(stem);
+    }
+  }
+  if (!norm && PERCENT_ENCODED_RE.test(baseTarget)) {
+    try {
+      const decodedBase = path.basename(decodeURIComponent(baseTarget).replace(/\/+$/, '')).toLowerCase();
+      if (decodedBase) names.add(decodedBase);
+    } catch {}
+  }
+  return names;
+}
+
 function resolveWorkspaceFromSummaries(summaries, options = {}) {
   const hints = options.workspaceHints && typeof options.workspaceHints === 'object'
     ? options.workspaceHints
@@ -405,24 +555,44 @@ function resolveWorkspaceFromSummaries(summaries, options = {}) {
 
   const cascadeId = typeof options.cascadeId === 'string' ? options.cascadeId.trim() : '';
   const contextCascadeId = typeof options.contextCascadeId === 'string' ? options.contextCascadeId.trim() : '';
+  let fallbackError = null;
+  const recordFallback = (res, matchedId) => {
+    if (res && !res.ok && !fallbackError) {
+      fallbackError = { ...res, matchedCascadeId: matchedId };
+    }
+  };
 
   // L1: Exact active cascadeId match
   if (cascadeId && summaries && summaries[cascadeId]) {
     const rawCands = extractRawWorkspaceCandidates(summaries[cascadeId]);
     if (rawCands.length > 0) {
       const res = evaluateCandidateList(rawCands, evalOpts, 'L1-rpc-cascade');
-      if (res) return { ...res, matchedCascadeId: cascadeId };
+      if (res && (res.ok || isHardWorkspaceRejection(res))) {
+        return { ...res, matchedCascadeId: cascadeId };
+      }
+      recordFallback(res, cascadeId);
     }
   }
 
   // L2: Explicit DOM paths ([data-workspace-path], [data-workspace-uri], [data-project-path], [data-cwd])
   if (Array.isArray(hints.domPaths) && hints.domPaths.length > 0) {
     const res = evaluateCandidateList(hints.domPaths, evalOpts, 'L2-dom-path');
-    if (res) return { ...res, matchedCascadeId: cascadeId || null };
+    if (res && (res.ok || isHardWorkspaceRejection(res))) {
+      return { ...res, matchedCascadeId: cascadeId || null };
+    }
+    recordFallback(res, cascadeId || null);
+  }
+
+  // L2b: Heuristic titlebar paths (only accept valid local directories; never short-circuit L3/L4)
+  if (Array.isArray(hints.titlebarPaths) && hints.titlebarPaths.length > 0) {
+    const res = evaluateCandidateList(hints.titlebarPaths, evalOpts, 'L2-titlebar-path');
+    if (res && res.ok) {
+      return { ...res, matchedCascadeId: cascadeId || null };
+    }
   }
 
   if (!summaries || typeof summaries !== 'object') {
-    return null;
+    return fallbackError;
   }
 
   const entries = Object.entries(summaries)
@@ -434,7 +604,7 @@ function resolveWorkspaceFromSummaries(summaries, options = {}) {
     }))
     .filter((item) => item.rawCandidates.length > 0);
 
-  if (entries.length === 0) return null;
+  if (entries.length === 0) return fallbackError;
 
   const sortByRecency = (a, b) => (b.viewTs - a.viewTs) || (b.modTs - a.modTs);
 
@@ -461,9 +631,11 @@ function resolveWorkspaceFromSummaries(summaries, options = {}) {
     }
     if (scored.length > 0) {
       scored.sort((a, b) => (b.score - a.score) || sortByRecency(a.item, b.item));
-      const best = scored[0].item;
-      const res = evaluateCandidateList(best.rawCandidates, evalOpts, 'L3-dom-title');
-      if (res) return { ...res, matchedCascadeId: best.id };
+      for (const { item } of scored) {
+        const res = evaluateCandidateList(item.rawCandidates, evalOpts, 'L3-dom-title');
+        if (res && res.ok) return { ...res, matchedCascadeId: item.id };
+        recordFallback(res, item.id);
+      }
     }
   }
 
@@ -472,15 +644,20 @@ function resolveWorkspaceFromSummaries(summaries, options = {}) {
   if (lowerNames.size > 0) {
     const matched = entries.filter((item) =>
       item.rawCandidates.some((raw) => {
-        const base = path.basename(String(raw).replace(/\/+$/, '')).toLowerCase();
-        return base && lowerNames.has(base);
+        const bases = extractCandidateBasenames(raw, options);
+        for (const b of bases) {
+          if (lowerNames.has(b)) return true;
+        }
+        return false;
       })
     );
     if (matched.length > 0) {
       matched.sort(sortByRecency);
-      const best = matched[0];
-      const res = evaluateCandidateList(best.rawCandidates, evalOpts, 'L3-workspace-name');
-      if (res) return { ...res, matchedCascadeId: best.id };
+      for (const item of matched) {
+        const res = evaluateCandidateList(item.rawCandidates, evalOpts, 'L3-workspace-name');
+        if (res && res.ok) return { ...res, matchedCascadeId: item.id };
+        recordFallback(res, item.id);
+      }
     }
   }
 
@@ -489,7 +666,10 @@ function resolveWorkspaceFromSummaries(summaries, options = {}) {
     const rawCands = extractRawWorkspaceCandidates(summaries[contextCascadeId]);
     if (rawCands.length > 0) {
       const res = evaluateCandidateList(rawCands, evalOpts, 'L4-context-cascade');
-      if (res) return { ...res, matchedCascadeId: contextCascadeId };
+      if (res && (res.ok || isHardWorkspaceRejection(res))) {
+        return { ...res, matchedCascadeId: contextCascadeId };
+      }
+      recordFallback(res, contextCascadeId);
     }
   }
 
@@ -506,10 +686,11 @@ function resolveWorkspaceFromSummaries(summaries, options = {}) {
   }));
   if (uniqueKeys.size === 1) {
     const res = evaluateCandidateList(uniqueRaw, evalOpts, 'L4-single-active');
-    if (res) return { ...res, matchedCascadeId: entries[0].id };
+    if (res && res.ok) return { ...res, matchedCascadeId: entries[0].id };
+    recordFallback(res, entries[0].id);
   }
 
-  return null;
+  return fallbackError;
 }
 
 async function resolveWorkspace(opts = {}) {
@@ -542,7 +723,9 @@ async function resolveWorkspace(opts = {}) {
   }
 
   const fromSummaries = resolveWorkspaceFromSummaries(summaries, opts);
-  if (fromSummaries) return fromSummaries;
+  if (fromSummaries && (fromSummaries.ok || isHardWorkspaceRejection(fromSummaries))) {
+    return fromSummaries;
+  }
 
   // Fallback L1/L4 single trajectory RPC query if summaries didn't include the target cascadeId
   const targetCascadeId = String(opts.cascadeId || opts.contextCascadeId || '').trim();
@@ -555,10 +738,17 @@ async function resolveWorkspace(opts = {}) {
           ...opts,
           workspaceNameHints: hints.workspaceNameHints
         }, 'L1-rpc-trajectory');
-        if (res) return { ...res, matchedCascadeId: targetCascadeId };
+        if (res && (res.ok || isHardWorkspaceRejection(res))) {
+          return { ...res, matchedCascadeId: targetCascadeId };
+        }
+        if (!fromSummaries && res) {
+          return { ...res, matchedCascadeId: targetCascadeId };
+        }
       }
     } catch {}
   }
+
+  if (fromSummaries) return fromSummaries;
 
   return {
     ok: false,
