@@ -615,7 +615,7 @@ async function activate(host, options = {}) {
 
     /**
      * @param {Record<string, any>} [clickCtx]
-     * @returns {Promise<{ ok: true, url: string, port: number, warm: boolean, hostLocale: string, workspaceRoot: string, workspaceName: string, warning?: { code: any, message: any } } | { ok: false, code: any, reason?: any, path?: any, port?: number, error: string, hostLocale: string, workspaceRoot: string, workspaceName: string }>}
+     * @returns {Promise<{ ok: true, url: string, port: number, warm: boolean, hostLocale: string, workspaceRoot: string, workspaceName: string, warning?: { code: any, message: any } } | { ok: false, code: any, reason?: any, path?: any, source?: string, port?: number, error: string, hostLocale: string, workspaceRoot: string, workspaceName: string }>}
      */
     async prepareWorkbench(clickCtx = {}) {
       const ws = await resolveAndPersistWorkspace(clickCtx);
@@ -626,6 +626,7 @@ async function activate(host, options = {}) {
           code: ws.reason,
           reason: ws.reason,
           path: ws.path || '',
+          source: ws.source || '',
           error: ws.reason === 'REMOTE_OR_UNMOUNTED'
             ? tr(currentHostLocale, 'error.remoteWorkspace')
             : tr(currentHostLocale, 'error.forbiddenPath'),
