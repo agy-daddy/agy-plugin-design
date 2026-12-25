@@ -36,6 +36,7 @@ const require = createRequire(import.meta.url);
 const {
   isForbiddenWorkspacePath,
   isRemoteWorkspaceUri,
+  inspectWorkspacePermission,
 } = require('./workspace-resolver.js');
 
 const __filename = fileURLToPath(import.meta.url);
@@ -550,12 +551,20 @@ async function renameArtifact(skill, root, title) {
 
 function validWsRoot(p) {
   if (typeof p !== 'string' || !path.isAbsolute(p) || isRemoteWorkspaceUri(p)) return false;
+  const perm = inspectWorkspacePermission(p);
+  if (perm.sandboxed && !perm.read) return false;
   try {
     if (!fs.statSync(p).isDirectory()) return false;
     return !isInstalledPluginPath(p);
   } catch {
     return false;
   }
+}
+
+function hasWorkspaceWriteAccess(targetPath) {
+  if (typeof targetPath !== 'string' || !targetPath.trim()) return false;
+  const perm = inspectWorkspacePermission(targetPath);
+  return perm.write;
 }
 
 function readRawStateFile() {
@@ -588,14 +597,25 @@ function hostLocale() {
 
 function readState() {
   const explicit = readRawStateFile();
+  const candidateWorkspacePath = typeof explicit.candidateWorkspacePath === 'string'
+    ? explicit.candidateWorkspacePath
+    : '';
   if (validWsRoot(explicit.workspaceRoot)) {
     const realWs = resolveRealPath(explicit.workspaceRoot);
+    const perm = inspectWorkspacePermission(realWs);
     return {
       workspaceRoot: realWs,
       workspaceName: explicit.workspaceName || path.basename(realWs) || '',
+      workspacePermission: perm.level,
+      candidateWorkspacePath: realWs,
     };
   }
-  return { workspaceRoot: '', workspaceName: '' };
+  return {
+    workspaceRoot: '',
+    workspaceName: '',
+    workspacePermission: 'none',
+    candidateWorkspacePath,
+  };
 }
 
 function artifactCli(skillId) { return path.join(BAOYU_SKILLS_DIR, skillId, 'scripts', 'artifact.mjs'); }
@@ -840,6 +860,8 @@ function listArtifactsViews() {
     artifacts: views,
     workspaceName: state.workspaceName || '',
     workspaceRoot,
+    workspacePermission: state.workspacePermission || (workspaceRoot ? inspectWorkspacePermission(workspaceRoot).level : 'none'),
+    candidateWorkspacePath: state.candidateWorkspacePath || workspaceRoot || '',
   };
 }
 
@@ -903,8 +925,27 @@ async function createExample(templateId, nameInput) {
   const tpl = EXAMPLE_TEMPLATES[templateId];
   if (!tpl) return { ok: false, error: `${templateId} 项目由 agent 创建（无静态示例模板）` };
   const skillId = tpl.skill || templateId;
-  const base = readState().workspaceRoot || '';
-  if (!base) return { ok: false, code: 'NO_WORKSPACE', error: '当前未检测到已打开的本机工作区，请在 Antigravity 中打开本地项目文件夹后重试。' };
+  const st = readState();
+  const base = st.workspaceRoot || '';
+  if (!base) {
+    if (st.candidateWorkspacePath) {
+      return {
+        ok: false,
+        code: 'WORKSPACE_WRITE_DENIED',
+        path: st.candidateWorkspacePath,
+        error: '当前工作区尚未授予写入权限，请先在面板顶部「工作区读写授权」中申请写入权限。',
+      };
+    }
+    return { ok: false, code: 'NO_WORKSPACE', error: '当前未检测到已打开的本机工作区，请在 Antigravity 中打开本地项目文件夹后重试。' };
+  }
+  if (!hasWorkspaceWriteAccess(base)) {
+    return {
+      ok: false,
+      code: 'WORKSPACE_WRITE_DENIED',
+      path: base,
+      error: '当前工作区仅为只读权限，请先在面板顶部「工作区读写授权」中申请写入权限后再创建设计作品。',
+    };
+  }
   if (isInstalledPluginPath(base)) {
     return { ok: false, code: 'FORBIDDEN_WORKSPACE_PATH', error: '当前工作区为插件安装目录或受保护路径，请切换到业务项目工作区后再创建设计作品。' };
   }
@@ -1069,10 +1110,13 @@ const server = http.createServer((req, res) => {
         ok: true,
         app: 'agy-plugin-design',
         buildId: GALLERY_BUILD_ID,
+        permissionFingerprint: process.env.AGY_DESIGN_PERM_FINGERPRINT || '',
         pid: process.pid,
         port: activePort,
         workspaceRoot: st.workspaceRoot || '',
         workspaceName: st.workspaceName || '',
+        workspacePermission: st.workspacePermission || 'none',
+        candidateWorkspacePath: st.candidateWorkspacePath || '',
       });
     }
     if (url.pathname === '/api/list') return finish(listArtifactsViews());
@@ -1152,6 +1196,10 @@ const server = http.createServer((req, res) => {
       if (input.title) {
         const clean = cleanTitle(input.title);
         if (clean) {
+          if (!hasWorkspaceWriteAccess(root)) {
+            res.statusCode = 403;
+            return finish({ ok: false, code: 'WORKSPACE_WRITE_DENIED', error: '当前工作区仅为只读权限，无法重命名作品，请先授予写入权限。' });
+          }
           const renamed = await renameArtifact(rec.skill, root, clean);
           if (renamed?.record) latestRec = { ...renamed.record, pinned: rec.pinned };
         }
@@ -1166,6 +1214,10 @@ const server = http.createServer((req, res) => {
         res.statusCode = 403;
         return finish({ ok: false, error: 'PATH_OUTSIDE_WORKSPACE' });
       }
+      if (!hasWorkspaceWriteAccess(root)) {
+        res.statusCode = 403;
+        return finish({ ok: false, code: 'WORKSPACE_WRITE_DENIED', error: '当前工作区仅为只读权限，无法删除作品，请先授予写入权限。' });
+      }
       try {
         await stopSkillEditor(rec.skill, root);
         const out = trashArtifact(rec);
@@ -1179,13 +1231,27 @@ const server = http.createServer((req, res) => {
         const rec = restoreArtifact(input.id || '');
         return finish({ ok: true, record: rec });
       } catch (e) {
+        if (e?.code === 'ERR_ACCESS_DENIED') {
+          res.statusCode = 403;
+          return finish({ ok: false, code: 'WORKSPACE_WRITE_DENIED', error: '当前工作区无写入权限，无法恢复作品。' });
+        }
         return finish({ ok: false, error: e.message });
       }
     }
-    if (url.pathname === '/api/create') return finish(await createExample(skill, input.name));
+    if (url.pathname === '/api/create') {
+      const created = await createExample(skill, input.name);
+      if (!created.ok && created.code === 'WORKSPACE_WRITE_DENIED') {
+        res.statusCode = 403;
+      }
+      return finish(created);
+    }
     if (url.pathname === '/api/rename') {
       const clean = cleanTitle(input.name || input.title);
       if (!clean) return finish({ ok: false, error: 'invalid title' });
+      if (!hasWorkspaceWriteAccess(root)) {
+        res.statusCode = 403;
+        return finish({ ok: false, code: 'WORKSPACE_WRITE_DENIED', error: '当前工作区仅为只读权限，无法重命名作品，请先授予写入权限。' });
+      }
       try {
         const renamed = await renameArtifact(skill, root, clean);
         return finish({ ok: true, ...renamed });

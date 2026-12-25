@@ -31,6 +31,46 @@ function isTestMode() {
     || (Array.isArray(process.execArgv) && process.execArgv.includes('--test'));
 }
 
+function inspectWorkspacePermission(targetPath, options = {}) {
+  const customCheck = typeof options.permissionCheck === 'function' ? options.permissionCheck : null;
+  const nativePerm = !customCheck && process.permission && typeof process.permission.has === 'function'
+    ? process.permission
+    : null;
+  if (!customCheck && !nativePerm) {
+    return {
+      sandboxed: false,
+      read: true,
+      write: true,
+      level: 'read-write'
+    };
+  }
+  const normalized = typeof targetPath === 'string' && targetPath.trim() ? targetPath.trim() : '';
+  if (!normalized) {
+    return {
+      sandboxed: true,
+      read: false,
+      write: false,
+      level: 'none'
+    };
+  }
+  const hasPerm = (scope, ref) => {
+    try {
+      if (customCheck) return Boolean(customCheck(scope, ref));
+      return Boolean(nativePerm.has(scope, ref));
+    } catch {
+      return false;
+    }
+  };
+  const read = hasPerm('fs.read', normalized);
+  const write = read && hasPerm('fs.write', normalized);
+  return {
+    sandboxed: true,
+    read,
+    write,
+    level: read ? (write ? 'read-write' : 'read-only') : 'none'
+  };
+}
+
 function resolveRealPath(targetPath, realpathFn) {
   if (typeof realpathFn === 'function') {
     return realpathFn(targetPath);
@@ -138,6 +178,15 @@ function normalizeWorkspaceUri(raw, options = {}) {
   if (isRemoteWorkspaceUri(s)) return '';
 
   const existsFn = typeof options.existsSync === 'function' ? options.existsSync : fs.existsSync;
+  const safeExists = (target) => {
+    const perm = inspectWorkspacePermission(target, options);
+    if (perm.sandboxed && !perm.read) return false;
+    try {
+      return Boolean(existsFn(target));
+    } catch {
+      return false;
+    }
+  };
   const targetPlatform = options.platform || process.platform;
   const pathMod = targetPlatform === 'win32' ? path.win32 : path;
 
@@ -150,7 +199,7 @@ function normalizeWorkspaceUri(raw, options = {}) {
     } catch {
       urlParsed = '';
     }
-    if (urlParsed && (!hasHashOrQuery || existsFn(urlParsed) || !existsFn(rawDirect))) {
+    if (urlParsed && (!hasHashOrQuery || safeExists(urlParsed) || !safeExists(rawDirect))) {
       s = urlParsed;
     } else {
       s = rawDirect;
@@ -159,7 +208,7 @@ function normalizeWorkspaceUri(raw, options = {}) {
 
   if (PERCENT_ENCODED_RE.test(s)) {
     try {
-      if (!existsFn(s)) {
+      if (!safeExists(s)) {
         const decoded = decodeURIComponent(s);
         if (decoded && !decoded.includes('\0')) s = decoded;
       }
@@ -193,11 +242,17 @@ function isForbiddenWorkspacePath(targetPath, options = {}) {
   if (/^c:\/windows(?:\/|$)/i.test(winSlashed)) return true;
 
   const resolved = path.resolve(trimmed);
-  const real = safeRealPath(resolved, options.realpathSync) || resolved;
+  const resolvedPerm = inspectWorkspacePermission(resolved, options);
+  const real = (resolvedPerm.sandboxed && !resolvedPerm.read)
+    ? resolved
+    : (safeRealPath(resolved, options.realpathSync) || resolved);
   const candidates = real === resolved ? [resolved] : [resolved, real];
 
   const home = options.homeDir || os.homedir();
-  const realHome = safeRealPath(home, options.realpathSync) || home;
+  const homePerm = inspectWorkspacePermission(home, options);
+  const realHome = (homePerm.sandboxed && !homePerm.read)
+    ? home
+    : (safeRealPath(home, options.realpathSync) || home);
   const exactForbidden = new Set([
     '/',
     path.resolve(home),
@@ -231,8 +286,11 @@ function isForbiddenWorkspacePath(targetPath, options = {}) {
   const expandedPrefixes = [];
   for (const p of prefixForbidden) {
     expandedPrefixes.push(p);
-    const rp = safeRealPath(p, options.realpathSync);
-    if (rp && rp !== p) expandedPrefixes.push(rp);
+    const pPerm = inspectWorkspacePermission(p, options);
+    if (!pPerm.sandboxed || pPerm.read) {
+      const rp = safeRealPath(p, options.realpathSync);
+      if (rp && rp !== p) expandedPrefixes.push(rp);
+    }
   }
 
   for (const cand of candidates) {
@@ -285,6 +343,7 @@ function resolveCodeWorkspaceFile(filePath, options, existsFn, statFn) {
 
   candidates.push(baseDir);
 
+  let deniedPath = '';
   for (const cand of candidates) {
     try {
       if (!existsFn(cand) || !statFn(cand).isDirectory()) continue;
@@ -293,7 +352,14 @@ function resolveCodeWorkspaceFile(filePath, options, existsFn, statFn) {
         return { ok: true, workspaceRoot: realCand };
       }
       return { ok: false, forbiddenPath: realCand };
-    } catch {}
+    } catch (err) {
+      if (/** @type {NodeJS.ErrnoException} */ (err)?.code === 'ERR_ACCESS_DENIED' && !deniedPath) {
+        deniedPath = cand;
+      }
+    }
+  }
+  if (deniedPath) {
+    return { ok: false, accessDeniedPath: deniedPath };
   }
   return null;
 }
@@ -333,10 +399,37 @@ function validateWorkspacePath(rawInput, options = {}) {
     };
   }
 
+  // 先做纯路径层的受保护目录检查，避免在未授权状态下触碰受保护系统路径或把系统路径拿去申请授权
+  if (isForbiddenWorkspacePath(normalized, options)) {
+    return {
+      ok: false,
+      reason: 'FORBIDDEN_WORKSPACE_PATH',
+      path: normalized,
+      workspaceRoot: '',
+      workspaceName: '',
+      message: `当前工作区为插件安装目录或受保护系统路径（${normalized}），请切换到业务项目工作区后再创建设计作品。`
+    };
+  }
+
+  // 最小权限边界：在 Node --permission 沙箱下，未获得读取权限前严禁访问工作区磁盘内容
+  const initialPerm = inspectWorkspacePermission(normalized, options);
+  if (initialPerm.sandboxed && !initialPerm.read) {
+    return {
+      ok: false,
+      reason: 'WORKSPACE_ACCESS_DENIED',
+      path: normalized,
+      workspaceRoot: '',
+      workspaceName: path.basename(normalized) || normalized,
+      permission: initialPerm,
+      message: `插件运行在受限文件系统沙箱（Node --permission）中，尚未获得该本地工作区的访问权限（${normalized}）。`
+    };
+  }
+
   const existsFn = typeof options.existsSync === 'function' ? options.existsSync : fs.existsSync;
   const statFn = typeof options.statSync === 'function' ? options.statSync : fs.statSync;
   let isDir = false;
   let isWorkspaceFile = false;
+  let accessDenied = false;
   try {
     if (existsFn(normalized)) {
       const st = statFn(normalized);
@@ -345,18 +438,23 @@ function validateWorkspacePath(rawInput, options = {}) {
         isWorkspaceFile = true;
       }
     }
-  } catch {
+  } catch (err) {
+    if (/** @type {NodeJS.ErrnoException} */ (err)?.code === 'ERR_ACCESS_DENIED') {
+      accessDenied = true;
+    }
     isDir = false;
   }
 
   if (isWorkspaceFile) {
     const resolvedWs = resolveCodeWorkspaceFile(normalized, options, existsFn, statFn);
     if (resolvedWs && resolvedWs.ok) {
+      const wsPerm = inspectWorkspacePermission(resolvedWs.workspaceRoot, options);
       return {
         ok: true,
         reason: '',
         workspaceRoot: resolvedWs.workspaceRoot,
-        workspaceName: path.basename(resolvedWs.workspaceRoot) || resolvedWs.workspaceRoot
+        workspaceName: path.basename(resolvedWs.workspaceRoot) || resolvedWs.workspaceRoot,
+        permission: wsPerm
       };
     }
     if (resolvedWs && resolvedWs.forbiddenPath) {
@@ -369,6 +467,38 @@ function validateWorkspacePath(rawInput, options = {}) {
         message: `当前工作区为插件安装目录或受保护系统路径（${resolvedWs.forbiddenPath}），请切换到业务项目工作区后再创建设计作品。`
       };
     }
+    if (resolvedWs && resolvedWs.accessDeniedPath) {
+      return {
+        ok: false,
+        reason: 'WORKSPACE_ACCESS_DENIED',
+        path: resolvedWs.accessDeniedPath,
+        workspaceRoot: '',
+        workspaceName: '',
+        message: `插件运行在受限文件系统沙箱（Node --permission）中，尚未获得该本地工作区的访问权限（${resolvedWs.accessDeniedPath}）。`
+      };
+    }
+  }
+
+  if (accessDenied) {
+    if (isForbiddenWorkspacePath(normalized, options)) {
+      return {
+        ok: false,
+        reason: 'FORBIDDEN_WORKSPACE_PATH',
+        path: normalized,
+        workspaceRoot: '',
+        workspaceName: '',
+        message: `当前工作区为插件安装目录或受保护系统路径（${normalized}），请切换到业务项目工作区后再创建设计作品。`
+      };
+    }
+    return {
+      ok: false,
+      reason: 'WORKSPACE_ACCESS_DENIED',
+      path: normalized,
+      workspaceRoot: '',
+      workspaceName: path.basename(normalized) || normalized,
+      permission: { sandboxed: true, read: false, write: false, level: 'none' },
+      message: `插件运行在受限文件系统沙箱（Node --permission）中，尚未获得该本地工作区的访问权限（${normalized}）。`
+    };
   }
 
   if (!isDir) {
@@ -394,11 +524,13 @@ function validateWorkspacePath(rawInput, options = {}) {
     };
   }
 
+  const finalPerm = inspectWorkspacePermission(realRoot, options);
   return {
     ok: true,
     reason: '',
     workspaceRoot: realRoot,
-    workspaceName: path.basename(realRoot) || realRoot
+    workspaceName: path.basename(realRoot) || realRoot,
+    permission: finalPerm
   };
 }
 
@@ -516,6 +648,7 @@ function extractTitleCandidates(hints = {}) {
 function isHardWorkspaceRejection(res) {
   if (!res || res.ok) return false;
   if (res.reason === 'FORBIDDEN_WORKSPACE_PATH') return true;
+  if (res.reason === 'WORKSPACE_ACCESS_DENIED') return true;
   if (res.reason === 'REMOTE_OR_UNMOUNTED' && res.path && isRemoteWorkspaceUri(res.path)) return true;
   return false;
 }
@@ -763,6 +896,7 @@ async function resolveWorkspace(opts = {}) {
 
 module.exports = {
   isTestMode,
+  inspectWorkspacePermission,
   resolveRealPath,
   getAgyStateDir,
   getAgyPluginsDir,
