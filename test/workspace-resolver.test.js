@@ -483,7 +483,10 @@ test('surfaces WORKSPACE_ACCESS_DENIED instead of REMOTE_OR_UNMOUNTED when Node 
   assert.equal(resEncoded.path, path.resolve('/Volumes/external/My Project'));
 
   // Forbidden paths remain FORBIDDEN_WORKSPACE_PATH even when existsSync throws ERR_ACCESS_DENIED
-  const resForbidden = validateWorkspacePath('/System', permOpts);
+  const forbiddenSysDir = process.platform === 'win32'
+    ? (process.env.SystemRoot || 'C:\\Windows')
+    : '/System';
+  const resForbidden = validateWorkspacePath(forbiddenSysDir, permOpts);
   assert.equal(resForbidden.ok, false);
   assert.equal(resForbidden.reason, 'FORBIDDEN_WORKSPACE_PATH');
 
@@ -596,11 +599,12 @@ test('renderer error card renders WORKSPACE_ACCESS_DENIED message and diagnostic
 
 test('never accesses workspace disk before fs.read is granted and accurately distinguishes none / read-only / read-write', async () => {
   let fsTouchCount = 0;
+  const nativeRealpath = fs.realpathSync.native || fs.realpathSync;
   const countingOpts = (permMap) => ({
     permissionCheck: (scope) => Boolean(permMap[scope]),
     existsSync: (p) => { fsTouchCount++; return fs.existsSync(p); },
     statSync: (p) => { fsTouchCount++; return fs.statSync(p); },
-    realpathSync: (p) => { fsTouchCount++; return fs.realpathSync(p); }
+    realpathSync: (p) => { fsTouchCount++; return nativeRealpath(p); }
   });
 
   // 1. None: zero disk access
