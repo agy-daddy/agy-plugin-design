@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const {
   resolveWorkspace,
+  inspectWorkspacePermission,
   getAgyStateDir,
   isTestMode
 } = require('./workspace-resolver');
@@ -47,6 +48,21 @@ function normalizeSettings(raw = {}) {
     port,
     prewarmOnStartup: raw.prewarmOnStartup !== false
   };
+}
+
+function computePermissionFingerprint() {
+  if (!process.permission || typeof process.permission.has !== 'function') {
+    return 'unrestricted';
+  }
+  const relevant = (Array.isArray(process.execArgv) ? process.execArgv : [])
+    .filter((arg) => typeof arg === 'string' && (
+      arg === '--permission'
+      || arg === '--experimental-permission'
+      || arg.startsWith('--allow-fs-read=')
+      || arg.startsWith('--allow-fs-write=')
+    ))
+    .sort();
+  return crypto.createHash('sha256').update(relevant.join('\n')).digest('hex').slice(0, 12);
 }
 
 function computeGalleryBuildId(pluginRoot) {
@@ -134,6 +150,7 @@ async function probeGalleryHealth(port, timeoutMs = 600) {
       alive: true,
       mine: true,
       buildId: res.json.buildId || '',
+      permissionFingerprint: res.json.permissionFingerprint || '',
       pid: res.json.pid || null,
       port: res.json.port || port,
       workspaceRoot: res.json.workspaceRoot || ''
@@ -230,6 +247,7 @@ async function activate(host, options = {}) {
   const pluginRoot = path.resolve(__dirname, '..');
   const galleryServerPath = path.join(pluginRoot, 'src', 'gallery-server.mjs');
   const expectedBuildId = computeGalleryBuildId(pluginRoot);
+  const expectedPermissionFingerprint = computePermissionFingerprint();
 
   const pluginDataDir = host?.storage?.dir
     ? path.resolve(host.storage.dir)
@@ -252,7 +270,12 @@ async function activate(host, options = {}) {
   let currentHostScheme = '';
   let currentHostLocale = DEFAULT_LOCALE;
   let hasExplicitLocale = false;
-  let lastWorkspace = { workspaceRoot: '', workspaceName: '' };
+  let lastWorkspace = {
+    workspaceRoot: '',
+    workspaceName: '',
+    candidatePath: '',
+    permission: inspectWorkspacePermission('')
+  };
   let galleryChild = null;
   let galleryChildPort = null;
   let ensurePromise = null;
@@ -389,7 +412,8 @@ async function activate(host, options = {}) {
       const existing = await probeGalleryHealth(targetPort, 500);
       if (existing.alive) {
         if (existing.mine) {
-          if (!opts.forceRestart && existing.buildId === expectedBuildId) {
+          const permMatches = !existing.permissionFingerprint || existing.permissionFingerprint === expectedPermissionFingerprint;
+          if (!opts.forceRestart && existing.buildId === expectedBuildId && permMatches) {
             return {
               ok: true,
               port: targetPort,
@@ -423,6 +447,7 @@ async function activate(host, options = {}) {
         AGY_DESIGN_PORT: String(targetPort),
         AGY_DESIGN_HOME: resolveDesignHome(),
         AGY_DESIGN_STATE_FILE: resolveStateFile(),
+        AGY_DESIGN_PERM_FINGERPRINT: expectedPermissionFingerprint,
         AGY_HOST_LOCALE: currentHostLocale,
         ...(currentHostScheme ? { AGY_HOST_SCHEME: currentHostScheme } : {})
       };
@@ -561,14 +586,20 @@ async function activate(host, options = {}) {
     });
 
     if (resolved.ok) {
-      const changed = resolved.workspaceRoot !== lastWorkspace.workspaceRoot;
+      const permission = resolved.permission || inspectWorkspacePermission(resolved.workspaceRoot);
+      const changed = resolved.workspaceRoot !== lastWorkspace.workspaceRoot
+        || permission.level !== lastWorkspace.permission?.level;
       lastWorkspace = {
         workspaceRoot: resolved.workspaceRoot,
-        workspaceName: resolved.workspaceName
+        workspaceName: resolved.workspaceName,
+        candidatePath: resolved.workspaceRoot,
+        permission
       };
       syncRuntimeStateFile({
         workspaceRoot: resolved.workspaceRoot,
         workspaceName: resolved.workspaceName,
+        candidateWorkspacePath: resolved.workspaceRoot,
+        workspacePermission: permission.level,
         hostLocale: currentHostLocale,
         ...(currentHostScheme ? { hostScheme: currentHostScheme } : {})
       });
@@ -577,21 +608,40 @@ async function activate(host, options = {}) {
           ok: true,
           workspaceRoot: resolved.workspaceRoot,
           workspaceName: resolved.workspaceName,
+          candidatePath: resolved.workspaceRoot,
+          permission,
           source: resolved.source
         });
         if (changed) {
           host?.events?.emit?.('design:workspace-changed@1', {
             workspaceRoot: resolved.workspaceRoot,
-            workspaceName: resolved.workspaceName
+            workspaceName: resolved.workspaceName,
+            permission
           });
         }
       } catch {}
     } else {
-      // 严禁写入远程路径、插件安装目录或系统根目录；清理活动焦点防止误写入旧目录
-      lastWorkspace = { workspaceRoot: '', workspaceName: '' };
+      const isDenied = resolved.reason === 'WORKSPACE_ACCESS_DENIED';
+      const candidatePath = isDenied ? String(resolved.path || '') : '';
+      const candidateName = isDenied ? (resolved.workspaceName || (candidatePath ? path.basename(candidatePath) : '')) : '';
+      const permission = resolved.permission || {
+        sandboxed: Boolean(process.permission && typeof process.permission.has === 'function'),
+        read: false,
+        write: false,
+        level: 'none'
+      };
+      // 严禁写入远程路径、插件安装目录、系统根目录或未授权目录；清理活动焦点防止误访问/误写盘
+      lastWorkspace = {
+        workspaceRoot: '',
+        workspaceName: candidateName,
+        candidatePath,
+        permission
+      };
       syncRuntimeStateFile({
         workspaceRoot: '',
         workspaceName: '',
+        candidateWorkspacePath: candidatePath,
+        workspacePermission: 'none',
         hostLocale: currentHostLocale,
         ...(currentHostScheme ? { hostScheme: currentHostScheme } : {})
       });
@@ -600,7 +650,9 @@ async function activate(host, options = {}) {
           ok: false,
           reason: resolved.reason,
           workspaceRoot: '',
-          workspaceName: ''
+          workspaceName: candidateName,
+          candidatePath,
+          permission
         });
       } catch {}
     }
@@ -613,23 +665,54 @@ async function activate(host, options = {}) {
       return await resolveAndPersistWorkspace(clickCtx);
     },
 
+    async getWorkspacePermission(clickCtx = {}) {
+      const ws = await resolveAndPersistWorkspace(clickCtx);
+      const isDenied = !ws.ok && ws.reason === 'WORKSPACE_ACCESS_DENIED';
+      const candidatePath = ws.ok
+        ? ws.workspaceRoot
+        : (isDenied ? String(ws.path || '') : '');
+      const permission = ws.ok
+        ? (ws.permission || inspectWorkspacePermission(ws.workspaceRoot))
+        : (ws.permission || {
+            sandboxed: Boolean(process.permission && typeof process.permission.has === 'function'),
+            read: false,
+            write: false,
+            level: 'none'
+          });
+      return {
+        ok: true,
+        workspaceRoot: ws.ok ? ws.workspaceRoot : '',
+        workspaceName: ws.ok ? ws.workspaceName : (candidatePath ? path.basename(candidatePath) : ''),
+        candidatePath,
+        reason: ws.ok ? '' : (ws.reason || 'NO_WORKSPACE'),
+        source: ws.source || '',
+        permission
+      };
+    },
+
     /**
      * @param {Record<string, any>} [clickCtx]
-     * @returns {Promise<{ ok: true, url: string, port: number, warm: boolean, hostLocale: string, workspaceRoot: string, workspaceName: string, warning?: { code: any, message: any } } | { ok: false, code: any, reason?: any, path?: any, source?: string, port?: number, error: string, hostLocale: string, workspaceRoot: string, workspaceName: string }>}
+     * @returns {Promise<{ ok: true, url: string, port: number, warm: boolean, hostLocale: string, workspaceRoot: string, workspaceName: string, candidatePath: string, workspacePermission: { sandboxed: boolean, read: boolean, write: boolean, level: string }, warning?: { code: any, message: any, path?: string, source?: string } } | { ok: false, code: any, reason?: any, path?: any, source?: string, port?: number, error: string, hostLocale: string, workspaceRoot: string, workspaceName: string }>}
      */
     async prepareWorkbench(clickCtx = {}) {
       const ws = await resolveAndPersistWorkspace(clickCtx);
-      // 远程工作区与受保护路径明确拦截，绝不进入可创建/写盘流程
-      if (!ws.ok && (ws.reason === 'REMOTE_OR_UNMOUNTED' || ws.reason === 'FORBIDDEN_WORKSPACE_PATH')) {
+      // 远程工作区与受保护路径明确拦截，绝不进入工作台
+      if (
+        !ws.ok && (
+          ws.reason === 'REMOTE_OR_UNMOUNTED'
+          || ws.reason === 'FORBIDDEN_WORKSPACE_PATH'
+        )
+      ) {
+        const errorKey = ws.reason === 'REMOTE_OR_UNMOUNTED'
+          ? 'error.remoteWorkspace'
+          : 'error.forbiddenPath';
         return {
           ok: false,
           code: ws.reason,
           reason: ws.reason,
           path: ws.path || '',
           source: ws.source || '',
-          error: ws.reason === 'REMOTE_OR_UNMOUNTED'
-            ? tr(currentHostLocale, 'error.remoteWorkspace')
-            : tr(currentHostLocale, 'error.forbiddenPath'),
+          error: tr(currentHostLocale, errorKey),
           hostLocale: currentHostLocale,
           workspaceRoot: '',
           workspaceName: ''
@@ -666,15 +749,37 @@ async function activate(host, options = {}) {
         });
       } catch {}
 
+      const isDenied = !ws.ok && ws.reason === 'WORKSPACE_ACCESS_DENIED';
+      const candidatePath = ws.ok ? ws.workspaceRoot : (isDenied ? String(ws.path || '') : '');
+      const workspacePermission = ws.ok
+        ? (ws.permission || inspectWorkspacePermission(ws.workspaceRoot))
+        : (ws.permission || {
+            sandboxed: Boolean(process.permission && typeof process.permission.has === 'function'),
+            read: false,
+            write: false,
+            level: 'none'
+          });
+
       return {
         ok: true,
         url: srv.url,
         port: srv.port,
         warm: srv.warm,
         hostLocale: currentHostLocale,
-        workspaceRoot: ws.workspaceRoot || '',
-        workspaceName: ws.workspaceName || '',
-        ...(ws.ok ? {} : { warning: { code: ws.reason, message: ws.message } })
+        workspaceRoot: ws.ok ? ws.workspaceRoot : '',
+        workspaceName: ws.ok ? ws.workspaceName : (candidatePath ? path.basename(candidatePath) : ''),
+        candidatePath,
+        workspacePermission,
+        ...(ws.ok
+          ? {}
+          : {
+              warning: {
+                code: ws.reason,
+                path: ws.path || '',
+                source: ws.source || '',
+                message: isDenied ? tr(currentHostLocale, 'error.workspaceAccessDenied') : ws.message
+              }
+            })
       };
     },
 
@@ -762,6 +867,7 @@ async function activate(host, options = {}) {
     'design.prepareWorkbench': (clickCtx) => serviceMethods.prepareWorkbench(clickCtx),
     'design.getStatus': () => serviceMethods.getStatus(),
     'design.resolveWorkspace': (clickCtx) => serviceMethods.resolveWorkspace(clickCtx),
+    'design.getWorkspacePermission': (clickCtx) => serviceMethods.getWorkspacePermission(clickCtx),
     'design.openExternal': (targetUrl) => serviceMethods.openExternal(targetUrl),
     'design.openExternalBrowser': (opts) => serviceMethods.openExternalBrowser(opts),
     'design.dispatchPrompt': (payload) => serviceMethods.dispatchPrompt(payload),

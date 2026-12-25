@@ -1222,6 +1222,8 @@ const state = {
   artifacts: [],
   workspaceName: '',
   workspaceRoot: '',
+  workspacePermission: 'none',
+  candidateWorkspacePath: '',
   scope: 'workspace',
   search: '',
   viewMode: readPreference('agy-design-view-mode') || 'grid',
@@ -1486,6 +1488,13 @@ async function instantiateTemplate(templateId, openAfter = true) {
       showToast(t('exampleCreatedToast', { title: created ? created.title : templateId }));
       if (openAfter && created) await openItem(created);
     } else {
+      if (res.code === 'WORKSPACE_WRITE_DENIED') {
+        try {
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage({ type: 'agy-design:open-permission-panel', access: 'write' }, '*');
+          }
+        } catch {}
+      }
       showToast(t('createFailed') + (res.error || t('unknownError')));
     }
   } catch (err) {
@@ -2393,6 +2402,8 @@ async function reload() {
       state.artifacts = res.artifacts || [];
       state.workspaceName = res.workspaceName || '';
       state.workspaceRoot = res.workspaceRoot || '';
+      state.workspacePermission = res.workspacePermission || 'none';
+      state.candidateWorkspacePath = res.candidateWorkspacePath || '';
       if (res.hostLocale) {
         const nextLocale = normalizeLocale(res.hostLocale, '');
         if (nextLocale && Object.hasOwn(STR, nextLocale) && nextLocale !== lang) {

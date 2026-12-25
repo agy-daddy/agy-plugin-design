@@ -465,6 +465,364 @@ test('renderer error card safely displays diagnostic path via textContent for RE
   }
 });
 
+test('surfaces WORKSPACE_ACCESS_DENIED instead of REMOTE_OR_UNMOUNTED when Node --permission throws ERR_ACCESS_DENIED', async () => {
+  const deniedErr = Object.assign(new Error('Access to this API has been restricted'), {
+    code: 'ERR_ACCESS_DENIED',
+    permission: 'FileSystemRead'
+  });
+  const permOpts = {
+    existsSync: () => { throw deniedErr; },
+    statSync: () => { throw deniedErr; },
+    realpathSync: () => { throw deniedErr; }
+  };
+
+  // Percent-encoded and #/? local paths still normalize cleanly when existsSync throws ERR_ACCESS_DENIED
+  const resEncoded = validateWorkspacePath('file:///Volumes/external/My%20Project', permOpts);
+  assert.equal(resEncoded.ok, false);
+  assert.equal(resEncoded.reason, 'WORKSPACE_ACCESS_DENIED');
+  assert.equal(resEncoded.path, path.resolve('/Volumes/external/My Project'));
+
+  // Forbidden paths remain FORBIDDEN_WORKSPACE_PATH even when existsSync throws ERR_ACCESS_DENIED
+  const forbiddenSysDir = process.platform === 'win32'
+    ? (process.env.SystemRoot || 'C:\\Windows')
+    : '/System';
+  const resForbidden = validateWorkspacePath(forbiddenSysDir, permOpts);
+  assert.equal(resForbidden.ok, false);
+  assert.equal(resForbidden.reason, 'FORBIDDEN_WORKSPACE_PATH');
+
+  // L1 RPC active local workspace denied by sandbox returns WORKSPACE_ACCESS_DENIED instead of REMOTE_OR_UNMOUNTED
+  const resolved = await resolveWorkspace({
+    cascadeId: 'sandbox-conv',
+    ...permOpts,
+    rpc: {
+      call: async () => ({
+        trajectorySummaries: {
+          'sandbox-conv': { workspaces: [{ workspaceFolderAbsoluteUri: `file://${wsA}` }] }
+        }
+      })
+    }
+  });
+  assert.equal(resolved.ok, false);
+  assert.equal(resolved.reason, 'WORKSPACE_ACCESS_DENIED');
+  assert.equal(resolved.path, path.resolve(wsA));
+  assert.equal(resolved.source, 'L1-rpc-cascade');
+});
+
+test('renderer error card renders WORKSPACE_ACCESS_DENIED message and diagnostic path', async () => {
+  const makeEl = (tag) => ({
+    tagName: String(tag || 'div').toUpperCase(),
+    className: '',
+    children: [],
+    attrs: {},
+    style: { setProperty: () => {} },
+    listeners: {},
+    _text: '',
+    _html: '',
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    getAttribute(k) { return this.attrs[k] ?? null; },
+    appendChild(c) { this.children.push(c); return c; },
+    addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
+    removeEventListener() {},
+    querySelector(sel) {
+      if (sel.startsWith('.')) {
+        const cls = sel.slice(1);
+        const walk = (n) => {
+          if (String(n.className || '').split(/\s+/).includes(cls)) return n;
+          for (const ch of n.children || []) {
+            const hit = walk(ch);
+            if (hit) return hit;
+          }
+          return null;
+        };
+        return walk(this);
+      }
+      return null;
+    },
+    closest() { return null; },
+    remove() {},
+    get textContent() { return this._text; },
+    set textContent(v) { this._text = String(v ?? ''); },
+    get innerHTML() { return this._html; },
+    set innerHTML(v) { this._html = String(v ?? ''); this.children = []; }
+  });
+  const root = makeEl('div');
+  const mockDoc = {
+    body: root,
+    documentElement: root,
+    createElement: makeEl,
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+    removeEventListener: () => {}
+  };
+  let registeredUnit = null;
+  const prevDoc = globalThis.document;
+  globalThis.document = mockDoc;
+  try {
+    await mount({
+      mountRoot: root,
+      topbar: {
+        registerUnit: (def) => {
+          registeredUnit = def;
+          return () => {};
+        }
+      },
+      hostDom: { getSessionId: () => 'c2', getShadowRoot: () => root },
+      settings: { get: () => ({ openMode: 'sidebar' }), onChange: () => () => {} },
+      locale: { get: () => 'zh-CN', onChange: () => () => {} },
+      theme: { get: () => 'dark', onChange: () => () => {} },
+      commands: {
+        execute: async (cmd) => {
+          if (cmd === 'design.prepareWorkbench') {
+            return { ok: false, code: 'WORKSPACE_ACCESS_DENIED', path: wsA, source: 'L1-rpc-cascade' };
+          }
+          return { ok: true };
+        }
+      }
+    }, { disableCspFallback: true });
+
+    assert.ok(registeredUnit && typeof registeredUnit.onClick === 'function');
+    registeredUnit.onClick();
+    await new Promise((r) => setTimeout(r, 30));
+
+    const card = root.querySelector('.agy-design-error-card');
+    assert.ok(card);
+    assert.equal(card.getAttribute('data-error-code'), 'WORKSPACE_ACCESS_DENIED');
+    const msgEl = card.querySelector('.agy-design-error-msg');
+    assert.ok(msgEl && msgEl.textContent.includes('--permission'));
+    const pathEl = card.querySelector('.agy-design-error-path');
+    assert.ok(pathEl && pathEl.textContent === `${wsA} (L1-rpc-cascade)`);
+  } finally {
+    dispose();
+    globalThis.document = prevDoc;
+  }
+});
+
+test('never accesses workspace disk before fs.read is granted and accurately distinguishes none / read-only / read-write', async () => {
+  let fsTouchCount = 0;
+  const nativeRealpath = fs.realpathSync.native || fs.realpathSync;
+  const countingOpts = (permMap) => ({
+    permissionCheck: (scope) => Boolean(permMap[scope]),
+    existsSync: (p) => { fsTouchCount++; return fs.existsSync(p); },
+    statSync: (p) => { fsTouchCount++; return fs.statSync(p); },
+    realpathSync: (p) => { fsTouchCount++; return nativeRealpath(p); }
+  });
+
+  // 1. None: zero disk access
+  const resNone = validateWorkspacePath(`file://${wsA}`, countingOpts({ 'fs.read': false, 'fs.write': false }));
+  assert.equal(resNone.ok, false);
+  assert.equal(resNone.reason, 'WORKSPACE_ACCESS_DENIED');
+  assert.equal(resNone.permission.level, 'none');
+  assert.equal(resNone.permission.read, false);
+  assert.equal(resNone.permission.write, false);
+  assert.equal(fsTouchCount, 0, 'Must not touch workspace filesystem before fs.read is granted');
+
+  // 2. Read-only: read=true, write=false
+  const resRo = validateWorkspacePath(`file://${wsA}`, countingOpts({ 'fs.read': true, 'fs.write': false }));
+  assert.equal(resRo.ok, true);
+  assert.equal(resRo.workspaceRoot, realWsA);
+  assert.equal(resRo.permission.level, 'read-only');
+  assert.equal(resRo.permission.read, true);
+  assert.equal(resRo.permission.write, false);
+
+  // 3. Read-write: read=true, write=true
+  const resRw = validateWorkspacePath(`file://${wsA}`, countingOpts({ 'fs.read': true, 'fs.write': true }));
+  assert.equal(resRw.ok, true);
+  assert.equal(resRw.permission.level, 'read-write');
+  assert.equal(resRw.permission.read, true);
+  assert.equal(resRw.permission.write, true);
+});
+
+test('renderer panel workspace permission entry handles none -> read-only -> read-write -> revoke and deny/cancel/error non-blocking', async () => {
+  const makeEl = (tag) => ({
+    tagName: String(tag || 'div').toUpperCase(),
+    id: '',
+    className: '',
+    children: [],
+    attrs: {},
+    style: { setProperty: () => {} },
+    listeners: {},
+    disabled: false,
+    _text: '',
+    _html: '',
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    getAttribute(k) { return this.attrs[k] ?? null; },
+    appendChild(c) { this.children.push(c); return c; },
+    addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
+    removeEventListener() {},
+    click() {
+      if (this.disabled) return;
+      for (const fn of this.listeners.click || []) fn({ target: this });
+    },
+    querySelector(sel) {
+      const walk = (n) => {
+        if (sel.startsWith('#') && n.id === sel.slice(1)) return n;
+        if (sel.startsWith('.') && String(n.className || '').split(/\s+/).includes(sel.slice(1))) return n;
+        const attrMatch = sel.match(/^\[([^=\]]+)="([^"]*)"\]$/);
+        if (attrMatch && n.attrs?.[attrMatch[1]] === attrMatch[2]) return n;
+        for (const ch of n.children || []) {
+          const hit = walk(ch);
+          if (hit) return hit;
+        }
+        return null;
+      };
+      return walk(this);
+    },
+    closest() { return null; },
+    remove() {},
+    get textContent() { return this._text; },
+    set textContent(v) { this._text = String(v ?? ''); },
+    get innerHTML() { return this._html; },
+    set innerHTML(v) { this._html = String(v ?? ''); this.children = []; }
+  });
+
+  const root = makeEl('div');
+  const mockDoc = {
+    body: root,
+    documentElement: root,
+    createElement: makeEl,
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+    removeEventListener: () => {}
+  };
+
+  let registeredUnit = null;
+  let currentLevel = 'none';
+  let nextOutcome = { ok: true, status: 'denied' };
+  const permCalls = [];
+  const prevDoc = globalThis.document;
+  globalThis.document = mockDoc;
+
+  const currentPermObj = () => ({
+    sandboxed: true,
+    read: currentLevel === 'read-only' || currentLevel === 'read-write',
+    write: currentLevel === 'read-write',
+    level: currentLevel
+  });
+
+  try {
+    await mount({
+      mountRoot: root,
+      topbar: {
+        registerUnit: (def) => {
+          registeredUnit = def;
+          return () => {};
+        }
+      },
+      hostDom: { getSessionId: () => 'perm-conv', getShadowRoot: () => root },
+      settings: { get: () => ({ openMode: 'sidebar' }), onChange: () => () => {} },
+      locale: { get: () => 'zh-CN', onChange: () => () => {} },
+      theme: { get: () => 'dark', onChange: () => () => {} },
+      permissions: {
+        requestWorkspaceAccess: async (req) => {
+          permCalls.push({ kind: 'request', ...req });
+          if (nextOutcome.throwErr) throw new Error(nextOutcome.throwErr);
+          if (nextOutcome.status === 'approved') {
+            currentLevel = req.access === 'read' ? 'read-only' : 'read-write';
+            return { ok: true, status: 'approved', access: req.access, level: currentLevel };
+          }
+          return nextOutcome;
+        },
+        revokeWorkspaceAccess: async (req) => {
+          permCalls.push({ kind: 'revoke', ...req });
+          if (req.access === 'write') {
+            currentLevel = 'read-only';
+          } else {
+            currentLevel = 'none';
+          }
+          return { ok: true, status: 'approved', access: req.access, level: currentLevel };
+        }
+      },
+      commands: {
+        execute: async (cmd) => {
+          if (cmd === 'design.prepareWorkbench') {
+            return {
+              ok: true,
+              url: 'http://127.0.0.1:3481',
+              port: 3481,
+              warm: true,
+              hostLocale: 'zh-CN',
+              workspaceRoot: currentLevel === 'none' ? '' : wsA,
+              workspaceName: 'project-alpha',
+              candidatePath: wsA,
+              workspacePermission: currentPermObj(),
+              ...(currentLevel === 'none' ? { warning: { code: 'WORKSPACE_ACCESS_DENIED', path: wsA } } : {})
+            };
+          }
+          if (cmd === 'design.getWorkspacePermission') {
+            return {
+              ok: true,
+              workspaceRoot: currentLevel === 'none' ? '' : wsA,
+              workspaceName: 'project-alpha',
+              candidatePath: wsA,
+              permission: currentPermObj()
+            };
+          }
+          return { ok: true };
+        }
+      }
+    }, { disableCspFallback: true });
+
+    registeredUnit.onClick();
+    await new Promise((r) => setTimeout(r, 40));
+
+    // 1. 未授权状态：不阻塞面板打开（iframe 正常挂载）且顶栏显示「未授权」并自动展开浮层
+    const trigger = root.querySelector('[data-agy-action="workspace-permission"]');
+    assert.ok(trigger, 'Workspace permission entry button must exist in panel header');
+    assert.equal(trigger.getAttribute('data-perm-level'), 'none');
+    assert.ok(root.querySelector('.agy-design-iframe'), 'Panel must stay non-blocking when workspace is unauthorized');
+    const pop = root.querySelector('#agy-design-perm-popover');
+    assert.equal(pop.getAttribute('data-hidden'), 'false');
+
+    // 2. 拒绝读取权限 -> 明确提示且保持 none
+    nextOutcome = { ok: true, status: 'denied' };
+    pop.querySelector('[data-agy-perm-action="request-read"]').click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(trigger.getAttribute('data-perm-level'), 'none');
+    assert.equal(permCalls[0].access, 'read');
+    assert.ok(pop.querySelector('.agy-design-perm-feedback').textContent.includes('拒绝'));
+
+    // 3. 取消读取权限 -> 明确提示且保持 none
+    nextOutcome = { ok: true, status: 'cancelled' };
+    pop.querySelector('[data-agy-perm-action="request-read"]').click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(trigger.getAttribute('data-perm-level'), 'none');
+    assert.ok(pop.querySelector('.agy-design-perm-feedback').textContent.includes('取消'));
+
+    // 4. 异常失败 -> 明确错误反馈且不阻塞面板
+    nextOutcome = { throwErr: 'HOST_UNAVAILABLE' };
+    pop.querySelector('[data-agy-perm-action="request-read"]').click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(pop.querySelector('.agy-design-perm-feedback').getAttribute('data-tone'), 'error');
+
+    // 5. 同意读取权限 -> 跃迁至 read-only（仅可读）
+    nextOutcome = { ok: true, status: 'approved' };
+    pop.querySelector('[data-agy-perm-action="request-read"]').click();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(trigger.getAttribute('data-perm-level'), 'read-only');
+    assert.ok(trigger.querySelector('.agy-design-perm-label').textContent.includes('仅可读'));
+
+    // 6. 分开申请写入权限 -> 跃迁至 read-write（可读写）
+    nextOutcome = { ok: true, status: 'approved' };
+    pop.querySelector('[data-agy-perm-action="request-write"]').click();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(trigger.getAttribute('data-perm-level'), 'read-write');
+    assert.ok(trigger.querySelector('.agy-design-perm-label').textContent.includes('可读写'));
+
+    // 7. 撤销写入权限 -> 平滑回落至 read-only
+    pop.querySelector('[data-agy-perm-action="revoke-write"]').click();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(trigger.getAttribute('data-perm-level'), 'read-only');
+
+    // 8. 撤销全部权限 -> 回落至 none
+    pop.querySelector('[data-agy-perm-action="revoke-all"]').click();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(trigger.getAttribute('data-perm-level'), 'none');
+  } finally {
+    dispose();
+    globalThis.document = prevDoc;
+  }
+});
+
 test.after(() => {
   fs.rmSync(tmpBase, { recursive: true, force: true });
 });

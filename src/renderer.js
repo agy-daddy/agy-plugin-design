@@ -24,6 +24,8 @@ const SPIN_ICON_SVG = '<svg class="agy-design-spin" width="13.5" height="13.5" v
 const WORKBENCH_TIMEOUT_MS = 8000;
 const SUCCESS_THROTTLE_MS = 2000;
 const CSP_HANDSHAKE_TIMEOUT_MS = 1500;
+const REOPEN_AFTER_GRANT_KEY = 'agy-design:reopen-after-grant';
+const REOPEN_AFTER_GRANT_TTL_MS = 15000;
 
 let disposers = [];
 
@@ -214,12 +216,25 @@ async function mount(ctx, mountOptions = {}) {
   let workbenchEl = null;
   let workbenchBrandEl = null;
   let workbenchWsPill = null;
+  let workbenchPermBtn = null;
+  let workbenchPermLabelEl = null;
+  let workbenchPermPopover = null;
   let workbenchExternalBtn = null;
   let workbenchCloseBtn = null;
   let workbenchBody = null;
   let workbenchIframe = null;
   let lastErrorRes = null;
   let lastWorkspaceName = '';
+  let lastCandidateWorkspacePath = '';
+  let workspacePermState = {
+    sandboxed: false,
+    read: false,
+    write: false,
+    level: 'no-workspace'
+  };
+  let isPermPopoverOpen = false;
+  let isPermRequestBusy = false;
+  let permFeedback = { text: '', tone: 'info' };
   let autoOpenedAuxSidebar = false;
   let isWorkbenchOpen = false;
   let isDisposed = false;
@@ -231,6 +246,56 @@ async function mount(ctx, mountOptions = {}) {
   let wsDebounceTimer = null;
   let stopAuxStyle = null;
   const activeTimers = new Set();
+
+  function getPermLevelKey(level) {
+    if (level === 'read-write') return 'perm.statusReadWrite';
+    if (level === 'read-only') return 'perm.statusReadOnly';
+    if (level === 'none') return 'perm.statusNone';
+    return 'perm.statusNoWorkspace';
+  }
+
+  function normalizePermSnapshot(rawPerm, hasPath) {
+    if (!hasPath) {
+      return { sandboxed: Boolean(rawPerm?.sandboxed), read: false, write: false, level: 'no-workspace' };
+    }
+    if (rawPerm && typeof rawPerm === 'object') {
+      const read = Boolean(rawPerm.read);
+      const write = read && Boolean(rawPerm.write);
+      const level = rawPerm.level === 'read-write' || rawPerm.level === 'read-only' || rawPerm.level === 'none'
+        ? rawPerm.level
+        : (read ? (write ? 'read-write' : 'read-only') : 'none');
+      return {
+        sandboxed: Boolean(rawPerm.sandboxed),
+        read,
+        write,
+        level
+      };
+    }
+    return { sandboxed: false, read: true, write: true, level: 'read-write' };
+  }
+
+  function saveReopenGrantMarker(meta) {
+    try {
+      globalThis.sessionStorage?.setItem?.(REOPEN_AFTER_GRANT_KEY, JSON.stringify({
+        ...meta,
+        ts: Date.now()
+      }));
+    } catch {}
+  }
+
+  function consumeReopenGrantMarker() {
+    try {
+      const raw = globalThis.sessionStorage?.getItem?.(REOPEN_AFTER_GRANT_KEY);
+      if (!raw) return null;
+      globalThis.sessionStorage?.removeItem?.(REOPEN_AFTER_GRANT_KEY);
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return null;
+      if ((Date.now() - Number(parsed.ts || 0)) > REOPEN_AFTER_GRANT_TTL_MS) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
 
   function trackTimer(fn, ms) {
     const tid = setTimeout(() => {
@@ -366,8 +431,348 @@ async function mount(ctx, mountOptions = {}) {
     auxHostEl = null;
   }
 
+  function setPermPopoverOpen(nextOpen) {
+    isPermPopoverOpen = Boolean(nextOpen);
+    if (workbenchPermBtn) {
+      workbenchPermBtn.setAttribute('aria-expanded', isPermPopoverOpen ? 'true' : 'false');
+    }
+    if (workbenchPermPopover) {
+      workbenchPermPopover.setAttribute('data-hidden', isPermPopoverOpen ? 'false' : 'true');
+      if (isPermPopoverOpen) {
+        renderPermissionPopover();
+      }
+    }
+  }
+
+  function updatePermissionUiState(nextState = {}) {
+    if (typeof nextState.candidatePath === 'string') {
+      lastCandidateWorkspacePath = nextState.candidatePath;
+    } else if (typeof nextState.workspaceRoot === 'string' && nextState.workspaceRoot) {
+      lastCandidateWorkspacePath = nextState.workspaceRoot;
+    }
+    const targetPath = lastCandidateWorkspacePath || lastWorkspaceRoot;
+    if (nextState.permission !== undefined) {
+      workspacePermState = normalizePermSnapshot(nextState.permission, Boolean(targetPath));
+    } else if (!targetPath) {
+      workspacePermState = normalizePermSnapshot(null, false);
+    }
+
+    if (workbenchPermBtn) {
+      workbenchPermBtn.setAttribute('data-perm-level', workspacePermState.level);
+      workbenchPermBtn.setAttribute('title', tr(activeLocale, 'perm.entryTitle'));
+      workbenchPermBtn.setAttribute('aria-label', `${tr(activeLocale, 'perm.entryTitle')}: ${tr(activeLocale, getPermLevelKey(workspacePermState.level))}`);
+    }
+    if (workbenchPermLabelEl) {
+      workbenchPermLabelEl.textContent = tr(activeLocale, getPermLevelKey(workspacePermState.level));
+    }
+    if (workbenchPermPopover && isPermPopoverOpen) {
+      renderPermissionPopover();
+    }
+  }
+
+  async function refreshWorkspacePermissionState(opts = {}) {
+    const clickCtx = collectWorkspaceContext(ctx, doc, contextCascadeId);
+    try {
+      const snap = await invokeBackend('design.getWorkspacePermission', [clickCtx]);
+      if (snap && snap.ok) {
+        const prevRoot = lastWorkspaceRoot;
+        const prevLevel = workspacePermState.level;
+        lastWorkspaceRoot = snap.workspaceRoot || '';
+        lastWorkspaceName = snap.workspaceName || '';
+        lastCandidateWorkspacePath = snap.candidatePath || snap.workspaceRoot || '';
+        updatePermissionUiState({
+          workspaceRoot: lastWorkspaceRoot,
+          candidatePath: lastCandidateWorkspacePath,
+          permission: snap.permission
+        });
+        if (workbenchWsPill) {
+          workbenchWsPill.textContent = lastWorkspaceName || (isWorkbenchOpen ? tr(activeLocale, 'workbench.wsEmpty') : tr(activeLocale, 'workbench.wsDefault'));
+        }
+        if ((prevRoot !== lastWorkspaceRoot || prevLevel !== workspacePermState.level) && workbenchIframe?.contentWindow) {
+          try {
+            workbenchIframe.contentWindow.postMessage({
+              type: 'agy-design:workspace-changed',
+              workspaceRoot: lastWorkspaceRoot,
+              workspaceName: lastWorkspaceName,
+              workspacePermission: workspacePermState.level
+            }, '*');
+          } catch {}
+        }
+        return snap;
+      }
+    } catch {}
+    if (opts.fallbackResolve) {
+      try {
+        const res = await invokeBackend('design.resolveWorkspace', [clickCtx]);
+        if (res?.ok) {
+          lastWorkspaceRoot = res.workspaceRoot || '';
+          lastWorkspaceName = res.workspaceName || '';
+          lastCandidateWorkspacePath = res.workspaceRoot || '';
+          updatePermissionUiState({
+            workspaceRoot: lastWorkspaceRoot,
+            candidatePath: lastCandidateWorkspacePath,
+            permission: res.permission || { sandboxed: false, read: true, write: true, level: 'read-write' }
+          });
+        }
+      } catch {}
+    }
+    return null;
+  }
+
+  async function handleWorkspacePermissionAction(actionMode, access) {
+    if (isPermRequestBusy || isDisposed) return;
+    const targetPath = lastCandidateWorkspacePath || lastWorkspaceRoot;
+    if (!targetPath) {
+      permFeedback = { text: tr(activeLocale, 'perm.feedbackNoWorkspace'), tone: 'error' };
+      renderPermissionPopover();
+      return;
+    }
+
+    const permApi = ctx?.permissions;
+    const isRevoke = actionMode === 'revoke';
+    const invokeFn = isRevoke ? permApi?.revokeWorkspaceAccess : permApi?.requestWorkspaceAccess;
+
+    if (typeof invokeFn !== 'function') {
+      // 兼容旧宿主：自动跳转宿主设置页的插件详情「工作区读写授权」区块
+      permFeedback = { text: tr(activeLocale, 'perm.feedbackOpenedSettings'), tone: 'info' };
+      renderPermissionPopover();
+      try {
+        await ctx.settings?.open?.({ tab: 'plugins', pluginId: 'agy-daddy.design' });
+      } catch {}
+      return;
+    }
+
+    isPermRequestBusy = true;
+    permFeedback = {
+      text: tr(activeLocale, isRevoke ? 'perm.feedbackRevoking' : 'perm.feedbackRequesting'),
+      tone: 'info'
+    };
+    renderPermissionPopover();
+
+    // 记录短期重开标记，若用户同意触发宿主热重载本插件，新实例可平滑重开面板并反馈结果
+    saveReopenGrantMarker({
+      actionMode,
+      access,
+      path: targetPath
+    });
+
+    try {
+      const res = await invokeFn(isRevoke
+        ? { path: targetPath, access }
+        : {
+            path: targetPath,
+            access,
+            reason: tr(activeLocale, access === 'read' ? 'perm.requestReasonRead' : 'perm.requestReasonWrite')
+          });
+
+      if (isDisposed) return;
+
+      if (res && res.ok && res.status === 'approved') {
+        consumeReopenGrantMarker();
+        const nextLevel = res.level || (isRevoke ? (access === 'write' ? 'read-only' : 'none') : (access === 'read' ? 'read-only' : 'read-write'));
+        const nextPerm = {
+          sandboxed: workspacePermState.sandboxed,
+          read: nextLevel === 'read-only' || nextLevel === 'read-write',
+          write: nextLevel === 'read-write',
+          level: nextLevel
+        };
+        updatePermissionUiState({ candidatePath: targetPath, permission: nextPerm });
+        permFeedback = {
+          text: tr(
+            activeLocale,
+            isRevoke
+              ? 'perm.feedbackRevoked'
+              : (access === 'read' ? 'perm.feedbackApprovedRead' : 'perm.feedbackApprovedWrite')
+          ),
+          tone: 'info'
+        };
+        await refreshWorkspacePermissionState();
+        if (lastReadyUrl && isWorkbenchOpen && workbenchIframe) {
+          mountWorkbenchIframe(lastReadyUrl, lastWorkspaceName);
+        }
+      } else if (res && res.status === 'denied') {
+        consumeReopenGrantMarker();
+        permFeedback = {
+          text: tr(activeLocale, access === 'read' ? 'perm.feedbackDeniedRead' : 'perm.feedbackDeniedWrite'),
+          tone: 'error'
+        };
+      } else if (res && res.status === 'cancelled') {
+        consumeReopenGrantMarker();
+        permFeedback = { text: tr(activeLocale, 'perm.feedbackCancelled'), tone: 'info' };
+      } else {
+        consumeReopenGrantMarker();
+        permFeedback = {
+          text: tr(activeLocale, 'perm.feedbackFailed', { error: res?.error || res?.code || 'UNKNOWN_ERROR' }),
+          tone: 'error'
+        };
+      }
+    } catch (err) {
+      consumeReopenGrantMarker();
+      if (isDisposed) return;
+      permFeedback = {
+        text: tr(activeLocale, 'perm.feedbackFailed', { error: err?.message || String(err) }),
+        tone: 'error'
+      };
+    } finally {
+      isPermRequestBusy = false;
+      if (!isDisposed) renderPermissionPopover();
+    }
+  }
+
+  function renderPermissionPopover() {
+    if (!workbenchPermPopover || !doc?.createElement) return;
+    workbenchPermPopover.innerHTML = '';
+
+    const head = doc.createElement('div');
+    head.className = 'agy-design-perm-pop-head';
+    const titleEl = doc.createElement('div');
+    titleEl.className = 'agy-design-perm-pop-title';
+    titleEl.textContent = tr(activeLocale, 'perm.entryTitle');
+    const badgeEl = doc.createElement('span');
+    badgeEl.className = 'agy-design-perm-pop-badge';
+    badgeEl.setAttribute('data-perm-badge-level', workspacePermState.level);
+    badgeEl.textContent = tr(activeLocale, getPermLevelKey(workspacePermState.level));
+    head.appendChild(titleEl);
+    head.appendChild(badgeEl);
+    workbenchPermPopover.appendChild(head);
+
+    const targetPath = lastCandidateWorkspacePath || lastWorkspaceRoot;
+    const pathEl = doc.createElement('div');
+    pathEl.className = 'agy-design-perm-path';
+    pathEl.setAttribute('data-perm-path', 'true');
+    pathEl.textContent = targetPath || tr(activeLocale, 'perm.noWorkspacePath');
+    workbenchPermPopover.appendChild(pathEl);
+
+    const rows = doc.createElement('div');
+    rows.className = 'agy-design-perm-rows';
+
+    // Row 1: Read permission (最小权限，独立申请)
+    const readRow = doc.createElement('div');
+    readRow.className = 'agy-design-perm-row';
+    readRow.setAttribute('data-perm-row', 'read');
+    const readInfo = doc.createElement('div');
+    readInfo.className = 'agy-design-perm-row-info';
+    const readLabel = doc.createElement('span');
+    readLabel.className = 'agy-design-perm-row-label';
+    readLabel.textContent = tr(activeLocale, 'perm.readLabel');
+    const readState = doc.createElement('span');
+    readState.className = 'agy-design-perm-row-state';
+    readState.textContent = workspacePermState.read
+      ? tr(activeLocale, 'perm.stateGranted')
+      : tr(activeLocale, 'perm.stateNotGranted');
+    readInfo.appendChild(readLabel);
+    readInfo.appendChild(readState);
+    readRow.appendChild(readInfo);
+
+    if (targetPath && workspacePermState.sandboxed) {
+      const readBtn = doc.createElement('button');
+      readBtn.type = 'button';
+      readBtn.disabled = isPermRequestBusy;
+      if (!workspacePermState.read) {
+        readBtn.className = 'agy-design-btn agy-design-btn-primary';
+        readBtn.setAttribute('data-agy-perm-action', 'request-read');
+        readBtn.textContent = tr(activeLocale, 'perm.requestReadBtn');
+        readBtn.addEventListener('click', () => void handleWorkspacePermissionAction('grant', 'read'));
+      } else {
+        readBtn.className = 'agy-design-btn';
+        readBtn.setAttribute('data-agy-perm-action', 'revoke-all');
+        readBtn.textContent = tr(activeLocale, 'perm.revokeAllBtn');
+        readBtn.addEventListener('click', () => void handleWorkspacePermissionAction('revoke', 'all'));
+      }
+      readRow.appendChild(readBtn);
+    }
+    rows.appendChild(readRow);
+
+    // Row 2: Write permission (独立申请，与读取权限分离)
+    const writeRow = doc.createElement('div');
+    writeRow.className = 'agy-design-perm-row';
+    writeRow.setAttribute('data-perm-row', 'write');
+    const writeInfo = doc.createElement('div');
+    writeInfo.className = 'agy-design-perm-row-info';
+    const writeLabel = doc.createElement('span');
+    writeLabel.className = 'agy-design-perm-row-label';
+    writeLabel.textContent = tr(activeLocale, 'perm.writeLabel');
+    const writeState = doc.createElement('span');
+    writeState.className = 'agy-design-perm-row-state';
+    writeState.textContent = workspacePermState.write
+      ? tr(activeLocale, 'perm.stateGranted')
+      : tr(activeLocale, 'perm.stateNotGranted');
+    writeInfo.appendChild(writeLabel);
+    writeInfo.appendChild(writeState);
+    writeRow.appendChild(writeInfo);
+
+    if (targetPath && workspacePermState.sandboxed) {
+      const writeBtn = doc.createElement('button');
+      writeBtn.type = 'button';
+      writeBtn.disabled = isPermRequestBusy;
+      if (!workspacePermState.write) {
+        writeBtn.className = workspacePermState.read ? 'agy-design-btn agy-design-btn-primary' : 'agy-design-btn';
+        writeBtn.setAttribute('data-agy-perm-action', 'request-write');
+        writeBtn.textContent = tr(activeLocale, 'perm.requestWriteBtn');
+        writeBtn.addEventListener('click', () => void handleWorkspacePermissionAction('grant', 'write'));
+      } else {
+        writeBtn.className = 'agy-design-btn';
+        writeBtn.setAttribute('data-agy-perm-action', 'revoke-write');
+        writeBtn.textContent = tr(activeLocale, 'perm.revokeWriteBtn');
+        writeBtn.addEventListener('click', () => void handleWorkspacePermissionAction('revoke', 'write'));
+      }
+      writeRow.appendChild(writeBtn);
+    }
+    rows.appendChild(writeRow);
+    workbenchPermPopover.appendChild(rows);
+
+    const feedbackEl = doc.createElement('div');
+    feedbackEl.className = 'agy-design-perm-feedback';
+    feedbackEl.setAttribute('role', 'status');
+    feedbackEl.setAttribute('aria-live', 'polite');
+    feedbackEl.setAttribute('data-tone', permFeedback.tone || 'info');
+    feedbackEl.setAttribute('data-hidden', permFeedback.text ? 'false' : 'true');
+    feedbackEl.textContent = permFeedback.text || '';
+    workbenchPermPopover.appendChild(feedbackEl);
+
+    const footer = doc.createElement('div');
+    footer.className = 'agy-design-perm-footer';
+
+    const manageBtn = doc.createElement('button');
+    manageBtn.type = 'button';
+    manageBtn.className = 'agy-design-btn';
+    manageBtn.setAttribute('data-agy-perm-action', 'open-host-settings');
+    manageBtn.textContent = tr(activeLocale, 'perm.manageInSettingsBtn');
+    manageBtn.addEventListener('click', () => {
+      void ctx.settings?.open?.({ tab: 'plugins', pluginId: 'agy-daddy.design' }).catch?.(() => {});
+    });
+    footer.appendChild(manageBtn);
+
+    const rightBtns = doc.createElement('div');
+    rightBtns.className = 'agy-design-header-actions';
+
+    const refreshBtn = doc.createElement('button');
+    refreshBtn.type = 'button';
+    refreshBtn.className = 'agy-design-btn';
+    refreshBtn.setAttribute('data-agy-perm-action', 'refresh');
+    refreshBtn.disabled = isPermRequestBusy;
+    refreshBtn.textContent = tr(activeLocale, 'perm.refreshBtn');
+    refreshBtn.addEventListener('click', () => {
+      permFeedback = { text: '', tone: 'info' };
+      void refreshWorkspacePermissionState();
+    });
+    rightBtns.appendChild(refreshBtn);
+
+    const closePopBtn = doc.createElement('button');
+    closePopBtn.type = 'button';
+    closePopBtn.className = 'agy-design-btn';
+    closePopBtn.setAttribute('data-agy-perm-action', 'close-popover');
+    closePopBtn.textContent = tr(activeLocale, 'workbench.close');
+    closePopBtn.addEventListener('click', () => setPermPopoverOpen(false));
+    rightBtns.appendChild(closePopBtn);
+
+    footer.appendChild(rightBtns);
+    workbenchPermPopover.appendChild(footer);
+  }
+
   function hideWorkbench(opts = {}) {
     isWorkbenchOpen = false;
+    setPermPopoverOpen(false);
     lastErrorRes = null;
     clearTrackedTimer(cspFallbackTimer);
     cspFallbackTimer = null;
@@ -433,8 +838,34 @@ async function mount(ctx, mountOptions = {}) {
     const wsPill = doc.createElement('span');
     wsPill.className = 'agy-design-ws-pill';
     wsPill.textContent = tr(activeLocale, 'workbench.wsDefault');
+
+    const permBtn = doc.createElement('button');
+    permBtn.type = 'button';
+    permBtn.className = 'agy-design-perm-trigger';
+    permBtn.setAttribute('data-agy-action', 'workspace-permission');
+    permBtn.setAttribute('data-perm-level', workspacePermState.level);
+    permBtn.setAttribute('aria-expanded', 'false');
+    permBtn.setAttribute('aria-haspopup', 'dialog');
+    permBtn.setAttribute('title', tr(activeLocale, 'perm.entryTitle'));
+    const permDot = doc.createElement('span');
+    permDot.className = 'agy-design-perm-dot';
+    permDot.setAttribute('aria-hidden', 'true');
+    const permLabel = doc.createElement('span');
+    permLabel.className = 'agy-design-perm-label';
+    permLabel.textContent = tr(activeLocale, getPermLevelKey(workspacePermState.level));
+    permBtn.appendChild(permDot);
+    permBtn.appendChild(permLabel);
+    permBtn.addEventListener('click', () => {
+      const next = !isPermPopoverOpen;
+      setPermPopoverOpen(next);
+      if (next) {
+        void refreshWorkspacePermissionState();
+      }
+    });
+
     left.appendChild(brand);
     left.appendChild(wsPill);
+    left.appendChild(permBtn);
 
     const actions = doc.createElement('div');
     actions.className = 'agy-design-header-actions';
@@ -470,12 +901,23 @@ async function mount(ctx, mountOptions = {}) {
     const body = doc.createElement('div');
     body.className = 'agy-design-body';
 
+    const permPopover = doc.createElement('div');
+    permPopover.id = 'agy-design-perm-popover';
+    permPopover.className = 'agy-design-perm-popover';
+    permPopover.setAttribute('role', 'dialog');
+    permPopover.setAttribute('aria-label', tr(activeLocale, 'perm.entryTitle'));
+    permPopover.setAttribute('data-hidden', 'true');
+
     panel.appendChild(header);
+    panel.appendChild(permPopover);
     panel.appendChild(body);
 
     workbenchEl = panel;
     workbenchBrandEl = brand;
     workbenchWsPill = wsPill;
+    workbenchPermBtn = permBtn;
+    workbenchPermLabelEl = permLabel;
+    workbenchPermPopover = permPopover;
     workbenchExternalBtn = externalBtn;
     workbenchCloseBtn = closeBtn;
     workbenchBody = body;
@@ -597,6 +1039,9 @@ async function mount(ctx, mountOptions = {}) {
     if (code === 'FORBIDDEN_WORKSPACE_PATH') {
       return tr(activeLocale, 'error.forbiddenPath');
     }
+    if (code === 'WORKSPACE_ACCESS_DENIED') {
+      return tr(activeLocale, 'error.workspaceAccessDenied');
+    }
     if (code === 'NO_WORKSPACE') {
       return tr(activeLocale, 'error.noWorkspace');
     }
@@ -620,7 +1065,7 @@ async function mount(ctx, mountOptions = {}) {
     title.className = 'agy-design-error-title';
     title.textContent = res?.code === 'PORT_OCCUPIED_BY_OTHER'
       ? tr(activeLocale, 'error.titlePort')
-      : (res?.code === 'REMOTE_OR_UNMOUNTED' || res?.code === 'FORBIDDEN_WORKSPACE_PATH'
+      : (res?.code === 'REMOTE_OR_UNMOUNTED' || res?.code === 'FORBIDDEN_WORKSPACE_PATH' || res?.code === 'WORKSPACE_ACCESS_DENIED'
         ? tr(activeLocale, 'error.titleWorkspace')
         : tr(activeLocale, 'error.titleGeneric'));
 
@@ -651,10 +1096,28 @@ async function mount(ctx, mountOptions = {}) {
       actions.appendChild(settingsBtn);
     }
 
+    if (res?.code === 'WORKSPACE_ACCESS_DENIED') {
+      const grantBtn = doc.createElement('button');
+      grantBtn.type = 'button';
+      grantBtn.className = 'agy-design-btn';
+      grantBtn.setAttribute('data-agy-action', 'open-perm-from-error');
+      grantBtn.textContent = tr(activeLocale, 'perm.entryTitle');
+      grantBtn.addEventListener('click', () => {
+        if (typeof res?.path === 'string' && res.path.trim()) {
+          updatePermissionUiState({
+            candidatePath: res.path.trim(),
+            permission: { sandboxed: true, read: false, write: false, level: 'none' }
+          });
+        }
+        setPermPopoverOpen(true);
+      });
+      actions.appendChild(grantBtn);
+    }
+
     card.appendChild(title);
     card.appendChild(msg);
     const rawPath = typeof res?.path === 'string' ? res.path.trim() : '';
-    if (rawPath && (res?.code === 'REMOTE_OR_UNMOUNTED' || res?.code === 'FORBIDDEN_WORKSPACE_PATH')) {
+    if (rawPath && (res?.code === 'REMOTE_OR_UNMOUNTED' || res?.code === 'FORBIDDEN_WORKSPACE_PATH' || res?.code === 'WORKSPACE_ACCESS_DENIED')) {
       const pathEl = doc.createElement('div');
       pathEl.className = 'agy-design-error-path';
       pathEl.setAttribute('data-error-path', 'true');
@@ -714,6 +1177,7 @@ async function mount(ctx, mountOptions = {}) {
         ? tr(activeLocale, 'workbench.wsEmpty')
         : tr(activeLocale, 'workbench.wsDefault');
     }
+    updatePermissionUiState();
     if (lastErrorRes && isWorkbenchOpen && !workbenchIframe) {
       renderWorkbenchError(lastErrorRes);
     } else if (isWorkbenchOpen && !workbenchIframe && workbenchBody?.querySelector?.('[data-agy-design-skeleton="true"]')) {
@@ -811,6 +1275,12 @@ async function mount(ctx, mountOptions = {}) {
 
         if (!res || !res.ok || !res.url) {
           lastSuccessOpenAt = 0;
+          if (res?.code === 'WORKSPACE_ACCESS_DENIED') {
+            updatePermissionUiState({
+              candidatePath: res.path || '',
+              permission: { sandboxed: true, read: false, write: false, level: 'none' }
+            });
+          }
           if (mode !== 'browser') {
             renderWorkbenchError(res);
           }
@@ -819,12 +1289,22 @@ async function mount(ctx, mountOptions = {}) {
 
         lastReadyUrl = res.url;
         lastWorkspaceRoot = res.workspaceRoot || '';
+        lastCandidateWorkspacePath = res.candidatePath || res.workspaceRoot || '';
         lastSuccessOpenAt = Date.now();
+        updatePermissionUiState({
+          workspaceRoot: lastWorkspaceRoot,
+          candidatePath: lastCandidateWorkspacePath,
+          permission: res.workspacePermission
+        });
 
         if (mode === 'browser') {
           await invokeBackend('design.openExternal', [appendQueryParams(res.url)]);
         } else {
           mountWorkbenchIframe(res.url, res.workspaceName || '');
+          if (res.warning?.code === 'WORKSPACE_ACCESS_DENIED' && opts.autoOpenPermPopover !== false) {
+            permFeedback = { text: tr(activeLocale, 'perm.bannerUnauthedHint'), tone: 'info' };
+            setPermPopoverOpen(true);
+          }
         }
         return res;
       } catch (err) {
@@ -935,6 +1415,16 @@ async function mount(ctx, mountOptions = {}) {
       }
       return;
     }
+    if (data.type === 'agy-design:open-permission-panel') {
+      if (data.access === 'write' && workspacePermState.level === 'read-only') {
+        permFeedback = { text: tr(activeLocale, 'perm.writeRequiredHint'), tone: 'info' };
+      } else if (workspacePermState.level === 'none') {
+        permFeedback = { text: tr(activeLocale, 'perm.bannerUnauthedHint'), tone: 'info' };
+      }
+      setPermPopoverOpen(true);
+      void refreshWorkspacePermissionState();
+      return;
+    }
     if (data.type === 'agy-design:prompt-request' && data.starter) {
       void handlePromptDelivery(data.starter).then((res) => {
         try {
@@ -951,6 +1441,10 @@ async function mount(ctx, mountOptions = {}) {
   const onKeyDown = (ev) => {
     if (ev?.key === 'Escape' && isWorkbenchOpen) {
       ev.preventDefault?.();
+      if (isPermPopoverOpen) {
+        setPermPopoverOpen(false);
+        return;
+      }
       hideWorkbench();
       return;
     }
@@ -965,25 +1459,31 @@ async function mount(ctx, mountOptions = {}) {
     clearTrackedTimer(wsDebounceTimer);
     wsDebounceTimer = trackTimer(() => {
       wsDebounceTimer = null;
-      const clickCtx = collectWorkspaceContext(ctx, doc, contextCascadeId);
-      void invokeBackend('design.resolveWorkspace', [clickCtx]).then((res) => {
-        if (res?.ok && res.workspaceRoot !== lastWorkspaceRoot) {
-          lastWorkspaceRoot = res.workspaceRoot;
-          lastWorkspaceName = res.workspaceName || '';
-          if (workbenchWsPill) {
-            workbenchWsPill.textContent = lastWorkspaceName || tr(activeLocale, 'workbench.wsDefault');
-          }
-          try {
-            workbenchIframe?.contentWindow?.postMessage?.({
-              type: 'agy-design:workspace-changed',
-              workspaceRoot: res.workspaceRoot,
-              workspaceName: res.workspaceName
-            }, '*');
-          } catch {}
-        }
-      }).catch?.(() => {});
+      void refreshWorkspacePermissionState({ fallbackResolve: true });
     }, 300);
   };
+
+  // 若刚刚因授权/撤销触发宿主热重载，平滑重开工作台并展示结果提示
+  const pendingReopen = consumeReopenGrantMarker();
+  if (pendingReopen && settings.openMode !== 'browser') {
+    trackTimer(() => {
+      if (isDisposed) return;
+      void triggerOpen({ forceSidebar: true, autoOpenPermPopover: false }).then(() => {
+        if (isDisposed) return;
+        const isRevoke = pendingReopen.actionMode === 'revoke';
+        const level = workspacePermState.level;
+        if (isRevoke) {
+          permFeedback = { text: tr(activeLocale, 'perm.feedbackRevoked'), tone: 'info' };
+        } else if (level === 'read-write' || (pendingReopen.access === 'read' && level === 'read-only')) {
+          permFeedback = {
+            text: tr(activeLocale, pendingReopen.access === 'read' ? 'perm.feedbackApprovedRead' : 'perm.feedbackApprovedWrite'),
+            tone: 'info'
+          };
+        }
+        if (permFeedback.text) setPermPopoverOpen(true);
+      }).catch?.(() => {});
+    }, 120);
+  }
 
   const win = typeof globalThis.window !== 'undefined' ? globalThis.window : null;
   if (win && typeof win.addEventListener === 'function') {
@@ -1036,6 +1536,9 @@ async function mount(ctx, mountOptions = {}) {
       workbenchEl = null;
       workbenchBrandEl = null;
       workbenchWsPill = null;
+      workbenchPermBtn = null;
+      workbenchPermLabelEl = null;
+      workbenchPermPopover = null;
       workbenchExternalBtn = null;
       workbenchCloseBtn = null;
       workbenchBody = null;
