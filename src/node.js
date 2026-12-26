@@ -27,6 +27,8 @@ const HEALTH_POLL_INTERVAL_MS = 200;
 
 const DEFAULT_SETTINGS = Object.freeze({
   showTopbarButton: true,
+  showLeftSidebarEntry: true,
+  showRightSidebarEntry: true,
   openMode: 'sidebar',
   shortcut: 'Mod+Alt+P',
   port: DEFAULT_PORT,
@@ -43,6 +45,8 @@ function normalizeSettings(raw = {}) {
     : DEFAULT_SETTINGS.port;
   return {
     showTopbarButton: raw.showTopbarButton !== false,
+    showLeftSidebarEntry: raw.showLeftSidebarEntry !== false,
+    showRightSidebarEntry: raw.showRightSidebarEntry !== false,
     openMode,
     shortcut: typeof raw.shortcut === 'string' ? raw.shortcut : DEFAULT_SETTINGS.shortcut,
     port,

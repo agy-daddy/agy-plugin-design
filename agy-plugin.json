@@ -115,6 +115,36 @@
         "order": 48
       }
     ],
+    "rightSidebar.entries": [
+      {
+        "id": "design-studio",
+        "label": {
+          "zh-CN": "设计工作台",
+          "zh-TW": "設計工作台",
+          "ja": "デザインスタジオ",
+          "ko": "디자인 스튜디오",
+          "es": "Estudio de diseño",
+          "pt": "Estúdio de design",
+          "fr": "Studio de design",
+          "ru": "Дизайн-студия",
+          "it": "Studio di design",
+          "en": "Design Studio"
+        },
+        "title": {
+          "zh-CN": "打开 Agy Design Studio 设计工作台",
+          "zh-TW": "開啟 Agy Design Studio 設計工作台",
+          "ja": "Agy Design Studio を開く",
+          "ko": "Agy Design Studio 열기",
+          "es": "Abrir Agy Design Studio",
+          "pt": "Abrir Agy Design Studio",
+          "fr": "Ouvrir Agy Design Studio",
+          "ru": "Открыть Agy Design Studio",
+          "it": "Apri Agy Design Studio",
+          "en": "Open Agy Design Studio"
+        },
+        "order": 48
+      }
+    ],
     "commands": [
       {
         "id": "design.open",
