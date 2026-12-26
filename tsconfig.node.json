@@ -13,5 +13,5 @@
     "resolveJsonModule": true
   },
   "include": ["src/**/*.js", "src/**/*.mjs"],
-  "exclude": ["src/renderer.js", "vendor/**", "test/**", "node_modules/**"]
+  "exclude": ["src/renderer.js", "src/vendor/**", "vendor/**", "test/**", "node_modules/**"]
 }

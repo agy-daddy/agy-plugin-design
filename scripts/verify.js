@@ -48,7 +48,8 @@ function locateHostDir() {
   const candidates = [
     process.env.AGY_DADDY_HOST_DIR ? path.resolve(process.env.AGY_DADDY_HOST_DIR) : '',
     path.resolve(ROOT, '..', 'agy-daddy', 'agy-daddy-host'),
-    path.resolve(ROOT, '..', 'agy-daddy-host')
+    path.resolve(ROOT, '..', 'agy-daddy-host'),
+    '/Volumes/external/Projects/agy-daddy/agy-daddy-host'
   ].filter(Boolean);
   return candidates.find((d) => fs.existsSync(path.join(d, 'src', 'contracts', 'manifest-validator.js'))) || null;
 }
@@ -138,7 +139,6 @@ function verify() {
   assertLocaleMap10(schema.title, 'settings.schema.json title');
   const openModeField = schema.fields.find((f) => f.key === 'openMode');
   assert(openModeField && openModeField.default === 'sidebar', 'openMode default must be "sidebar"');
-  assert.deepEqual?.(openModeField.options.map((o) => o.value), ['sidebar', 'browser']);
   assert(
     JSON.stringify(openModeField.options.map((o) => o.value)) === JSON.stringify(['sidebar', 'browser']),
     'openMode options must strictly be ["sidebar", "browser"]'
@@ -177,13 +177,14 @@ function verify() {
     assert(!text.includes('registerPopover'), `Forbidden API "registerPopover" in src/${name}`);
   }
 
-  // 5. Required runtime & compliance files (including all 10 locales)
+  // 5. Required runtime & compliance files (including all 10 locales & Open Artifacts artifacts)
   const requiredFiles = [
     'LICENSE',
     'NOTICE.md',
     'README.md',
-    'vendor-rewrites.json',
-    'vendor/manifest.json',
+    'vendor/runtime-manifest.json',
+    'vendor/LICENSE.open-artifacts',
+    'vendor/NOTICE.open-artifacts',
     ...SUPPORTED_LOCALES.map((loc) => `locales/${loc}.json`),
     'src/i18n.js',
     'src/node.js',
@@ -193,12 +194,14 @@ function verify() {
     'src/gallery-server.mjs',
     'src/gallery-ui.mjs',
     'src/gallery-locales.mjs',
-    'src/builtin-library.mjs',
+    'src/runtime-manager.mjs',
+    'src/open-artifacts-bridge.mjs',
     'src/post-guard.mjs',
     'src/skills-meta.mjs',
-    'src/examples.json',
+    'src/vendor/harness-kit.mjs',
+    'src/vendor/harness-embed.mjs',
     'tools/thumb.mjs',
-    'tools/vendor-baoyu.mjs',
+    'tools/vendor-open-artifacts.mjs',
     'tools/layout-check.mjs',
     'templates/starter.proto.html',
     'references/layouts.json',
@@ -207,9 +210,6 @@ function verify() {
     'assets/gallery.png',
     'assets/editor.png'
   ];
-  for (const skill of ['claude-slides', 'claude-design', 'claude-design-system', 'claude-dashboard', 'claude-motion']) {
-    requiredFiles.push(`vendor/baoyu-design/skills/${skill}/scripts/artifact.mjs`);
-  }
   for (const rel of requiredFiles) {
     assert(fs.existsSync(path.join(ROOT, rel)) && fs.statSync(path.join(ROOT, rel)).isFile(), `Missing required file: ${rel}`);
   }
@@ -231,18 +231,19 @@ function verify() {
     }
   }
 
-  // 6. Verify NOTICE.md three-tier licensing disclosure & zero forbidden brand leftovers
+  // 6. Verify Apache-2.0 + MIT open-source compliance (no proprietary leftovers)
   const notice = fs.readFileSync(path.join(ROOT, 'NOTICE.md'), 'utf8');
-  assert(/Anthropic/i.test(notice) && /NOT.*MIT/i.test(notice), 'NOTICE.md must explicitly state Anthropic assets are NOT MIT');
+  assert(/Apache License 2\.0/i.test(notice) && /MIT License/i.test(notice), 'NOTICE.md must declare MIT and Apache License 2.0 terms');
+  assert(!/Anthropic/i.test(notice), 'NOTICE.md must not retain legacy proprietary tier references');
   scanNoForbiddenBrand(ROOT);
 
-  // 7. Vendor integrity check
-  const vendorOut = execFileSync(process.execPath, [path.join(ROOT, 'tools', 'vendor-baoyu.mjs'), '--check'], {
+  // 7. Open Artifacts vendor integrity check
+  const vendorOut = execFileSync(process.execPath, [path.join(ROOT, 'tools', 'vendor-open-artifacts.mjs'), '--check'], {
     cwd: ROOT,
     encoding: 'utf8'
   });
   const vendorReport = JSON.parse(vendorOut);
-  assert(vendorReport.ok === true, `vendor-baoyu.mjs --check failed: ${vendorOut}`);
+  assert(vendorReport.ok === true, `vendor-open-artifacts.mjs --check failed: ${vendorOut}`);
 
   // 8. Compute manifestSha512
   const manifestSha512 = `sha512-${crypto.createHash('sha512').update(manRaw).digest('base64')}`;
@@ -253,15 +254,18 @@ function verify() {
     hostValidated: Boolean(hostDir),
     localesChecked: SUPPORTED_LOCALES.length,
     runtimeFilesChecked: requiredFiles.length,
-    vendorFiles: vendorReport.actual,
     manifestSha512
   };
 }
 
-try {
-  const report = verify();
-  console.log(JSON.stringify(report, null, 2));
-} catch (err) {
-  console.error(JSON.stringify({ ok: false, error: err?.message || String(err) }, null, 2));
-  process.exitCode = 1;
+if (require.main === module) {
+  try {
+    const out = verify();
+    console.log(JSON.stringify(out, null, 2));
+  } catch (err) {
+    console.error(`[verify failed] ${err?.message || err}`);
+    process.exit(1);
+  }
 }
+
+module.exports = { verify };

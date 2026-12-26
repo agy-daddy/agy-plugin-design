@@ -12,7 +12,6 @@ INCLUDE=(
   LICENSE
   NOTICE.md
   README.md
-  vendor-rewrites.json
   locales
   assets
   references

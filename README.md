@@ -2,7 +2,7 @@
 
 ![Agy Design Studio](assets/cover.png)
 
-面向 **Google Antigravity**（基于 [Agy-Daddy](https://github.com/agy-daddy/agy-daddy) 微内核 v2 底座）的本地优先可视化设计工作台插件：集中管理**幻灯片（Slides）、无限画布（Canvas）、设计系统（Design System）、数据看板（Dashboard）与动效（Motion）**五类作品，并通过 `<workspace>/.design/` 与 Orca `orca-plugin-design` 保持 100% 双向兼容。
+面向 **Google Antigravity**（基于 [Agy-Daddy](https://github.com/agy-daddy/agy-daddy) 微内核 v2 底座）的 **Open Artifacts 宿主集成壳插件**：保留 Agy-Daddy 顶栏胶囊、右侧边栏直嵌体验与工作区读写授权管理，底层通过 `@openartifactsai/harness-kit` 对接统一本地 `open-artifacts` Daemon，一次解锁全部 **9 类作品 + 模板市场 + 评论标注回流 + 纯 MIT / Apache-2.0 开源合规**。
 
 | 工作台项目库 | 画布编辑器 |
 | :---: | :---: |
@@ -10,155 +10,77 @@
 
 ---
 
-## 分步安装与使用指南（非开发者适用）
+## 九类内置作品（Open Artifacts v0.37.1）
 
-> **前置条件**：请先在电脑上安装 **Google Antigravity** 桌面客户端，并已完成 **Agy-Daddy 底座**安装（若尚未安装，可先按 [Agy-Daddy 安装说明](https://github.com/agy-daddy/agy-daddy#download--installation) 启动 `Agy-Daddy Launcher`）。
->
-> **从旧 ID 升级**：v0.2.0 起插件 ID 由 `hubo1989.design` 更名为 `agy-daddy.design`（仓库已迁至 `agy-daddy/agy-plugin-design`）。安装新 ID 后首次启动会自动把旧数据目录 `plugins-data/hubo1989.design` 中的插件设置、项目索引、回收站与缩略图复制到新目录（旧目录保留不删）；确认无误后可在插件管理中卸载旧的 `hubo1989.design`。
-
-### 第一步：安装插件并完成首次权限确认
-
-本插件在 `T1`（社区已审）信任级别下声明了本地编辑器子进程（`process:spawn`）、本地项目读写（`fs:user-files`）与本地回环监听（`net:listen`）权限，首次安装时需要您确认授权。您可以任选**图形界面**或**终端命令**其中一种方式：
-
-#### 方式 A：在 Antigravity 图形界面中安装（推荐）
-
-1. **在哪操作**：打开 **Google Antigravity** 桌面应用窗口。
-2. **怎么打开**：点击窗口顶部栏的 **「Agy-Daddy 设置」**（或系统菜单栏托盘中的 Agy-Daddy 图标 → **「打开设置中心」**），在弹窗顶部切换到 **「插件管理」** 标签页。
-3. **操作步骤**：
-   - 在页面下方的插件市场目录中找到 **Agy Design Studio**（`agy-daddy.design`），点击 **「安装」**；或在顶部安装输入框中输入 `design`（仓库公开后可用）或本地插件目录路径 `local:<您的 agy-plugin-design 文件夹完整路径>` 后点击 **「安装插件」**。
-   - 页面弹出 **权限确认提示卡**（列出 `process:spawn`、`fs:user-files`、`net:listen`）时，点击 **「授权并安装」**。
-4. **预期看到什么 / 看到什么算成功**：
-   - **「已安装插件」** 列表中出现 **Agy Design Studio（`agy-daddy.design`）**，状态徽章显示 **社区已审（T1）**，且右侧开关处于 **开启** 状态。
-   - Antigravity 窗口顶部栏右侧出现带有层叠图标的 **Design** 按钮。
-
-#### 方式 B：在系统终端中一键安装
-
-1. **在哪操作**：
-   - macOS：按下 `Command + 空格`，输入 **「终端」**（Terminal）并回车打开。
-   - Windows：按下 `Win` 键，输入 **「PowerShell」** 并回车打开。
-2. **复制粘贴以下命令并回车执行**：
-   - 若仓库已公开发布到 Agy-Daddy 注册表：
-     ```bash
-     agy-daddy plugin install design --grant process:spawn,fs:user-files,net:listen
-     ```
-   - 若您已将本仓库下载或克隆到本地文件夹（例如 `~/Projects/agy-plugin-design`）：
-     ```bash
-     agy-daddy plugin install local:/绝对路径/agy-plugin-design --grant process:spawn,fs:user-files,net:listen
-     ```
-3. **预期看到什么输出**：
-   终端打印 JSON 结果，其中包含以下关键字段即代表安装成功：
-   ```json
-   {
-     "ok": true,
-     "plugin": {
-       "id": "agy-daddy.design",
-       "version": "0.2.0",
-       "enabled": true
-     }
-   }
-   ```
-4. **看到什么算成功**：切换回 **Google Antigravity** 窗口（已开启 `agy-daddy live` 时会自动热注入，无需重启），在窗口顶部栏右侧能看到 **Design** 按钮。
-
----
-
-### 第二步：点击顶栏 `Design` 打开项目库（支持两种打开方式）
-
-1. **在哪操作**：**Google Antigravity** 桌面端主窗口。
-2. **怎么打开**：
-   - 先确保 Antigravity 左侧/当前会话已打开一个**本机项目文件夹**（非 SSH / 容器远程工作区）。
-   - 点击窗口顶部栏右侧的 **Design** 按钮，或直接按快捷键：`Option + Command + P`（macOS）/ `Alt + Ctrl + P`（Windows / Linux）。
-   - 支持在插件设置的 **「插件打开方式」** 中切换两种模式：
-     - **右侧侧边栏内（默认）**：在 Antigravity 原生右侧辅助侧边栏中内嵌展开，与左侧对话区并排共存，发送提示词给对话时不会遮挡或关闭工作台。
-     - **外置浏览器**：直接拉起系统默认浏览器打开完整项目库页面。
-3. **预期看到什么反馈**：
-   - **立即反馈（无卡顿假死）**：点击瞬间顶栏按钮变为旋转加载图标并显示加载态，右侧侧边栏同步展开骨架屏（若选择外置浏览器则直接打开浏览器标签页）。
-   - **列表加载完成**：随即显示当前工作区的设计作品卡片，以及 5 类创作工具、3 套通用内置示例与 4 条 AI 工作流。
-   - **语言自动跟随**：插件界面与工作台语言始终跟随底座多语言插件（`agy-daddy.zh-cn`）设置，自动同步全部 10 种受支持语言（`zh-CN`、`zh-TW`、`ja`、`ko`、`es`、`pt`、`fr`、`ru`、`it`、`en`）。
-4. **看到什么算成功**：
-   - 右侧侧边栏内能够看到 **Agy Design Studio** 项目库页面，且顶部工具条包含 **「浏览器打开 ↗」** 和 **「关闭」** 按钮。
-   - 点击任意作品卡片后可直接进入编辑器；点击编辑器左上角 **「← 返回工作台」** 可顺畅回到项目库列表。
-
----
-
-### 第三步：与 Orca 设计插件双宿主共用 `.design/`
-
-如果您同时使用 **Orca**（`orca-plugin-design`）和 **Google Antigravity**（`agy-plugin-design`），两个插件对项目文件的存储格式 100% 互通，同时各自保持端口与个人回收站隔离：
-
-1. **在哪操作**：在 **Orca** 和 **Google Antigravity** 中打开**同一个本机项目文件夹**。
-2. **怎么验证互通与隔离**：
-   - 在 Antigravity 中点击顶栏 **Design** 创建或修改一个作品（例如幻灯片或画布），文件会实时保存在 `<您的项目文件夹>/.design/<作品名>/`。
-   - 切到 Orca 打开其 Design 面板，刷新列表即可直接看到并继续编辑同一个作品（反之亦然）。
-   - **端口与个人数据互不冲突**：Antigravity 插件默认运行在 `127.0.0.1:3481`，Orca 插件运行在 `127.0.0.1:3480`；两者的回收站（`trash/`）与缩略图缓存（`thumbs/`）保存在各自独立的应用目录中，在 Antigravity 中删除到回收站不会误删 Orca 的索引缓存，停用 Antigravity 插件也不会关停您正在 Orca 中打开的编辑器。
-
----
-
-### 第四步：遇到端口冲突时修改端口设置
-
-如果点击 **Design** 后页面提示：
-`设计工作台端口 3481 已被其他程序占用，请在插件设置中修改端口后重试。`
-插件**不会**强行关闭占用该端口的其他软件，请按以下步骤更换端口：
-
-1. **在哪操作**：点击错误提示卡片上的 **「修改端口设置」** 按钮（或打开 **Antigravity → Agy-Daddy 设置 → 插件管理 → Agy Design Studio**）。
-2. **怎么操作**：
-   - 找到 **「本地项目库服务端口」** 输入框（默认值为 `3481`）。
-   - 将数字修改为一个空闲端口（例如 `3482` 或 `13481`，允许范围 `1024 ~ 65535`，注意避开 Orca 的 `3480` 及 Agy-Daddy 内置的 `18765~18767`）。
-   - 点击设置页中的 **「重启设计工作台本地服务」** 按钮（或者直接点击错误卡上的 **「重试启动」**）。
-3. **看到什么算成功**：
-   - 再次点击顶栏 **Design** 按钮后不再出现端口占用提示，工作台抽屉顺利加载出项目库列表；点击 **「浏览器打开 ↗」** 时，浏览器地址栏显示为您修改后的新端口（例如 `http://127.0.0.1:3482/...`）。
-
----
-
-## 五类作品与工作区协议
-
-所有由本插件创建的作品落盘在 `<工作区>/.design/<作品名>/`（最深扫描 3 层）：
-
-| 类型 | 技能 ID | 识别文件 | 默认编辑器端口 | 创建方式 |
+| 类型 | 说明 | 识别文件 | 导出格式 | 兼容旧 ID |
 |---|---|---|---|---|
-| 幻灯片（Slides） | `claude-slides` | `project/deck.json` | `4710` | 内置示例一键创建 / Agent 创作（导出 PDF / HTML / PPTX） |
-| 无限画布（Canvas） | `claude-design` | `project/canvas.json` | `4720` | 内置示例一键创建 / Agent 创作 |
-| 设计系统（Design System） | `claude-design-system` | `project/design-system.json` | `4730` | 内置默认设计系统一键初始化 / Agent 创作（单工作区唯一） |
-| 数据看板（Dashboard） | `claude-dashboard` | `db/dash/meta.json` | `4740` | 由 Antigravity Agent 结合数据创建（不建空壳模板） |
-| 动效（Motion） | `claude-motion` | `db/film/meta.json` | `4760` | 由 Antigravity Agent 创作（导出 MP4 / GIF） |
+| **Slides（幻灯片）** | 可编辑/可演示幻灯片、内嵌活作品、图表属性编辑 | `project/deck.json` | PDF / PPTX / HTML / PNG | `claude-slides` |
+| **Design（设计画布）** | `.dc.html` 无限画布、多画板、组件与交互原型 | `project/canvas.json` | PNG / JPEG / PDF / HTML | `claude-design` |
+| **Design System（设计系统）** | 可检索品牌手册、多主题 Token、WCAG 对比度、自定义 HTML 页、整本打印 | `project/design-system.json` | ZIP | `claude-design-system` |
+| **Whiteboard（白板）** | 共享无限白板：便签、图形、连线、手绘、表格、计时器 | `db/board/meta.json` | PNG / GIF / MP4 | — |
+| **Sheets（电子表格）** | 完整公式引擎、多工作表、筛选、条件格式与图表 | `sheet/sheet.json` | XLSX / CSV | — |
+| **Data（数据看板）** | 上传文件 + MCP 查询 + 数值溯源实时看板 | `db/dash/meta.json` | PDF / HTML / JSON | `claude-dashboard` |
+| **Docs（协作文档）** | 多标签活文档、修订建议、版本历史，支持推微信草稿箱/飞书/Google Docs | `doc/doc.json` | MD / DOCX / PDF / HTML | — |
+| **Motion（短动画）** | 声音、字幕、时间轴与帧级评论短动画 | `db/film/meta.json` | MP4 / GIF / MOV / HTML / ZIP | `claude-motion` |
+| **Page（自由页面）** | 自由 HTML 互动页面/小工具，支持按需声明本地能力 | `index.html` + `.artifact.json` | HTML | — |
 
-## 与 Orca 设计插件的双宿主隔离
+---
 
-| 维度 | `orca-plugin-design` | `agy-plugin-design` |
-|---|---|---|
-| Gallery 服务端口 | `127.0.0.1:3480` | `127.0.0.1:3481`（可在插件设置修改） |
-| 应用数据目录 | `<orcaUserData>/baoyu-design`（`ORCA_DESIGN_HOME`） | `<AgyStateDir>/plugins-data/agy-daddy.design/baoyu-design`（`AGY_DESIGN_HOME`） |
-| 状态快照文件 | `prototype-studio-state.json`（`ORCA_STATE_FILE`） | `<pluginDataDir>/runtime-state.json`（`AGY_DESIGN_STATE_FILE`） |
-| 工作区作品目录 | `<workspace>/.design/<name>/` | `<workspace>/.design/<name>/`（100% 双向互通） |
+## 分体分发架构（薄壳 + 按需运行时）
+
+本插件不再在仓库内静态打包 154 个旧版 `baoyu-design` 文件，而是采用 **薄壳 + 按需运行时** 架构：
+
+1. **优先复用本机已有运行时**：若环境变量（`AGY_DESIGN_OA_RUNTIME` / `OPEN_ARTIFACTS_RUNTIME_DIR`）或本机已授权目录已有兼容版本的 Open Artifacts 运行时，零下载直接连接。
+2. **一键按需下载（SHA-512 强校验）**：首次打开若未检测到运行时，点击工作台内 **「一键安装并启动运行时」**，按 `vendor/runtime-manifest.json` 从 `registry.npmjs.org`（失败自动回退 `registry.npmmirror.com`）下载并做严格 `sha512` 校验后原子解压。
+3. **离线 `.tgz` 导入**：无外网环境可展开 **「离线 .tgz 导入」**，选择本地 `@openartifactsai-cli-0.37.1.tgz` 校验并解压。
+4. **旧版 `.design/` 作品无缝兼容**：继续识别当前工作区下的 `<workspace>/.design/*` 目录，点击顶部快捷条即可在 Open Artifacts 中直接打开。
+
+---
+
+## 安装与使用（非开发者操作指南）
+
+### 第一步：安装并授权插件
+1. 打开 **Google Antigravity** → 点击顶部栏 **Agy-Daddy 设置** → 进入 **插件管理**。
+2. 安装 **Agy Design Studio**（`agy-daddy.design`），在权限确认弹窗中同意授权并启用。
+3. 预期看到：顶部栏右侧出现 **Design** 胶囊按钮。
+
+### 第二步：打开工作台并管理工作区权限
+1. 点击顶栏 **Design** 按钮（或按 `Option + Command + P` / `Alt + Ctrl + P`）。
+2. 右侧边栏立即展开 **Agy Design Studio**，顶部工具栏包含：
+   - 当前工作区名称
+   - **工作区读写权限状态胶囊**（支持在面板内按最小权限分别申请「仅可读」/「可读写」或撤销授权）
+   - **外置浏览器打开** 与 **关闭** 按钮
+3. 首次使用点击 **「一键安装并启动运行时」**，进度条完成后自动加载完整的 Open Artifacts 作品库与模板页；在作品内发送评论或从模板启动任务时，消息会直接回流到 Antigravity 对话输入框。
+
+---
 
 ## 权限与安全边界
 
-- 渲染层严格运行于 `world: "isolated"`，不申请 `page:main-world`、`host:launch-args`、`host:control`、`rpc:write` 或外网出站权限。
-- 仅申请 6 项必需静态权限：`dom:read`、`dom:write`、`rpc:read`、`fs:user-files`、`net:listen`、`process:spawn`。
-- `process:spawn` 严格限定为本地受控子进程用途：启动本插件自带 `src/gallery-server.mjs`、调用本地 `vendor/baoyu-design/skills/*/scripts/artifact.mjs` 编辑器与 `tools/thumb.mjs` 缩略图生成，以及响应用户显式点击外跳系统浏览器（无任何远端命令拼接或任意 shell 执行）。
-- Gallery HTTP 服务仅绑定 `127.0.0.1`，所有状态变更接口经 `src/post-guard.mjs` 执行 `POST + application/json + 同源 Origin + 64 KiB` 四重校验，且对目标目录执行 `realpath` 防软链逃逸检查。
-- 远程工作区（SSH / Dev Container / WSL）与插件安装目录会被明确拦截，绝不在错误路径写盘，也不强杀非本插件的第三方进程。
+- 渲染层运行于 `world: "isolated"`，不申请 `page:main-world`、`host:launch-args`、`host:control`、`rpc:write`、`fs:brain-read`。
+- 声明的最小权限集合：`dom:read`、`dom:write`、`rpc:read`、`fs:user-files`、`net:listen`、`net:outbound:registry.npmjs.org`、`net:outbound:registry.npmmirror.com`、`process:spawn`。
+- 两个出站域名仅用于按 `vendor/runtime-manifest.json` 下载经 `sha512` 校验的 `@openartifactsai/cli` 运行时包。
+- 本地 Shell 服务仅绑定 `127.0.0.1`，所有 `POST` 路由强制执行 `Host` 回环检查、`Content-Type: application/json`、同源 `Origin` 校验与 64 KiB 请求体上限。
+
+---
 
 ## 开发与验证
 
 ```bash
-node tools/vendor-baoyu.mjs apply-rewrites && node tools/vendor-baoyu.mjs --check
-node scripts/verify.js
+node tools/vendor-open-artifacts.mjs --check
+npm run verify
+npm run typecheck
 npm test
 bash bin/package.sh
 ```
 
-## Milestone 自动发版约定
-
-本仓库仅通过 **GitHub Release 附件**（`agy-plugin-design-<version>.tar.gz` 与 `.sha512`）发布，**不发布到 npm**：
-
-1. **Milestone 命名**：GitHub Milestone 标题使用标准 semver tag 格式（如 `v0.3.0` 或 `v0.3.0-rc.1`）。
-2. **版本同步脚本**：使用 `npm run release:bump -- <tag-or-version> [--dry-run]`（即 `node scripts/release-bump.js`）同步更新 `package.json` 与 `agy-plugin.json` 的 `version`，并输出 `agy-plugin.json` 的 `manifestSha512` 摘要。
-3. **Release PR 规范**：
-   - PR 必须打上 `release` 标签（base 分支为 `main`）；
-   - PR 正文包含固定行 `Release-Tag: <tag>`（优先），或 PR 标题使用 `chore(release): <tag>`；
-   - 合并后 `package.json` 与 `agy-plugin.json` 的 `version` 必须与 `<tag>` 去掉 `v` 前缀后完全一致。
-4. **自动打 tag 与发版**：Release PR 合并到 `main` 且通过 `.github/workflows/release.yml` 全部 5 重守卫后，Actions 会自动在合并提交打 annotated tag、执行全量校验与打包，并创建 GitHub Release 上传 `.tar.gz` 与 `.tar.gz.sha512` 附件（附加 `version`、`ref`、`manifestSha512`、`tarballSha512` 元数据；如仓库配置了 `GOTIFY_URL` / `GOTIFY_TOKEN` Secret 还会发送结果通知）。
-
+更新上游 Open Artifacts 版本：
+```bash
+node tools/vendor-open-artifacts.mjs manifest --version <新版本号>
+node tools/vendor-open-artifacts.mjs bundle-kit --version <新版本号>
+node tools/vendor-open-artifacts.mjs --check
+```
 
 ## 许可证
 
-Mixed. 插件自有宿主适配层、Gallery 服务与工具代码采用 **MIT License**（见 [LICENSE](LICENSE)）；`vendor/baoyu-design/` 包含 Anthropic 衍生技能说明、编辑器资产及 `anthropicons` 字体，仍归 Anthropic, PBC 所有且不适用 MIT 许可。完整三层权利声明见 [NOTICE.md](NOTICE.md)。
+- 插件本体（宿主适配层、渲染层、本地壳服务、运行时管理器与测试）：**MIT License**（见 [LICENSE](LICENSE)）。
+- Open Artifacts Harness SDK（`src/vendor/harness-*.mjs`）与按需运行时（`@openartifactsai/cli`）：**Apache License 2.0**（见 [NOTICE.md](NOTICE.md) 与 [vendor/LICENSE.open-artifacts](vendor/LICENSE.open-artifacts)）。
