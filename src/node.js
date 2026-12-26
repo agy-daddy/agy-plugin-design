@@ -72,8 +72,12 @@ function computeGalleryBuildId(pluginRoot) {
     'src/gallery-server.mjs',
     'src/gallery-ui.mjs',
     'src/gallery-locales.mjs',
-    'src/builtin-library.mjs',
-    'src/skills-meta.mjs'
+    'src/runtime-manager.mjs',
+    'src/open-artifacts-bridge.mjs',
+    'src/skills-meta.mjs',
+    'src/vendor/harness-kit.mjs',
+    'src/vendor/harness-embed.mjs',
+    'vendor/runtime-manifest.json'
   ]) {
     try {
       hash.update(fs.readFileSync(path.join(pluginRoot, rel)));
@@ -259,7 +263,7 @@ async function activate(host, options = {}) {
 
   const resolveDesignHome = () => {
     const envHome = process.env.AGY_DESIGN_HOME?.trim();
-    return envHome ? path.resolve(envHome) : path.join(pluginDataDir, 'baoyu-design');
+    return envHome ? path.resolve(envHome) : path.join(pluginDataDir, 'open-artifacts');
   };
   const resolveStateFile = () => {
     const envState = process.env.AGY_DESIGN_STATE_FILE?.trim();
@@ -452,6 +456,7 @@ async function activate(host, options = {}) {
         ...(currentHostScheme ? { AGY_HOST_SCHEME: currentHostScheme } : {})
       };
 
+      /** @type {Error | null} */
       let spawnErr = null;
       let exitedEarly = false;
       let exitInfo = '';
@@ -897,20 +902,44 @@ async function activate(host, options = {}) {
       }
       return res;
     },
-    'design.restartServer': () => serviceMethods.restartServer()
+    'design.restartServer': () => serviceMethods.restartServer(),
+    'design.openTemplates': async (clickCtx = {}) => {
+      const res = await serviceMethods.prepareWorkbench(clickCtx);
+      if (!res.ok) return res;
+      const tplUrl = appendGalleryParams(`${res.url}/?view=templates`, currentHostScheme, currentHostLocale);
+      if (settings.openMode === 'browser') {
+        await serviceMethods.openExternal(tplUrl);
+      } else {
+        try {
+          host?.events?.emit?.('design:open-workbench@1', {
+            url: `${res.url}/?view=templates`,
+            workspaceRoot: res.workspaceRoot,
+            workspaceName: res.workspaceName,
+            hostLocale: currentHostLocale
+          });
+        } catch {}
+      }
+      return { ...res, url: tplUrl, view: 'templates' };
+    }
   };
 
-  for (const skillId of ['claude-slides', 'claude-design', 'claude-design-system', 'claude-dashboard', 'claude-motion']) {
+  const skillIds = [
+    'slides', 'design', 'design-system', 'whiteboard', 'sheets', 'data', 'docs', 'motion', 'page',
+    'claude-slides', 'claude-design', 'claude-design-system', 'claude-dashboard', 'claude-motion'
+  ];
+  for (const skillId of skillIds) {
     commandMap[`design.skill.${skillId}`] = async (clickCtx = {}) => {
       const prep = await serviceMethods.prepareWorkbench(clickCtx);
       if (!prep.ok) return prep;
       const openRes = await httpRequestJson(prep.port, 'POST', '/api/open', { skill: skillId }, 15000);
-      if (openRes.ok && openRes.json?.ok && openRes.json?.url) {
-        await serviceMethods.openExternal(openRes.json.url);
-        return { ok: true, url: openRes.json.url, skill: skillId };
+      const targetUrl = openRes.ok && openRes.json?.ok && (openRes.json?.viewUrl || openRes.json?.url)
+        ? (openRes.json.viewUrl || openRes.json.url)
+        : '';
+      if (targetUrl) {
+        await serviceMethods.openExternal(targetUrl);
+        return { ok: true, url: targetUrl, skill: skillId };
       }
-      // Fallback: open gallery filtered/focused when no project of this skill exists yet
-      const fallbackUrl = appendGalleryParams(prep.url, currentHostScheme, currentHostLocale);
+      const fallbackUrl = appendGalleryParams(`${prep.url}/?type=${encodeURIComponent(skillId)}`, currentHostScheme, currentHostLocale);
       await serviceMethods.openExternal(fallbackUrl);
       return { ok: true, url: fallbackUrl, skill: skillId, fallback: 'gallery' };
     };

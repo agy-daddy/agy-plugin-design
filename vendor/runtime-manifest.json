@@ -1,0 +1,14 @@
+{
+  "package": "@openartifactsai/cli",
+  "version": "0.37.1",
+  "integrity": "sha512-sQlbH9CtX1QcfNsMEhWmNmDXGx7YxR5bY0nrqwGWck+HsBQ4WNx4aeVVRhXDOcPgIZEJ5aZrhOVu7ApQsHMH2w==",
+  "sizeBytes": 45284742,
+  "protocols": {
+    "max": 1,
+    "min": 1
+  },
+  "urls": [
+    "https://registry.npmjs.org/@openartifactsai/cli/-/cli-0.37.1.tgz",
+    "https://registry.npmmirror.com/@openartifactsai/cli/-/cli-0.37.1.tgz"
+  ]
+}

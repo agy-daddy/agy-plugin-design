@@ -2,7 +2,6 @@ MIT License
 
 Copyright (c) 2026 Agy-Daddy & Hubert Ai Contributors
 Copyright (c) 2026 Orca Plugin Contributors
-Copyright (c) 2026 Jim Liu (baoyu-design CLI & local server wrappers)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -25,9 +24,9 @@ SOFTWARE.
 ---
 
 Scope Note: This MIT License covers the Agy Design Studio host adapter,
-Gallery HTTP server, Studio UI, tooling, and tests (`src/*`, `tools/*`,
-`scripts/*`, `locales/*`, `test/*`). Assets under `vendor/baoyu-design/`
-are governed by the three-tier terms documented in `NOTICE.md` and
-`vendor/baoyu-design/NOTICE.md`; Anthropic-derived skill instructions,
-editor assets, and `anthropicons` icon fonts remain Anthropic's intellectual
-property and are NOT licensed under MIT.
+workspace resolver, isolated-world renderer, local host shell server, runtime
+manager, tooling, and tests (`src/*`, `tools/*`, `scripts/*`, `locales/*`,
+`test/*`, excluding `src/vendor/*`). Bundled Open Artifacts SDK assets
+(`src/vendor/harness-kit.mjs`, `src/vendor/harness-embed.mjs`) and the
+on-demand `@openartifactsai/cli` runtime are licensed under the Apache License,
+Version 2.0 (see `NOTICE.md` and `vendor/LICENSE.open-artifacts`).

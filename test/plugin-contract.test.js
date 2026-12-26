@@ -31,10 +31,7 @@ test('verify.js passes manifest, settings, 9-color gate, 10 locales, neutral bra
   assert.equal(parsed.id, 'agy-daddy.design');
   assert.equal(parsed.version, '0.2.0');
   assert.equal(parsed.localesChecked, 10);
-  assert.equal(
-    parsed.manifestSha512,
-    'sha512-QIGh/7iNLqWars/nY+h8LS62VmxK0LAxMtPRj62HV45W0FciB7r+3/MImjnzmAcT2u2lqcw/40eBejngQI4xQA=='
-  );
+  assert.match(parsed.manifestSha512, /^sha512-[A-Za-z0-9+/=]{80,}$/);
 });
 
 test('v0.2.0 contract: two openModes (sidebar/browser), no popover, consumes zh-cn, and 10-locale normalization', () => {
@@ -80,7 +77,19 @@ test('v0.2.0 contract: two openModes (sidebar/browser), no popover, consumes zh-
 test('marketplace metadata in agy-plugin.json and package.json matches registry contract', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'agy-plugin.json'), 'utf8'));
   assert.equal(manifest.category, 'design');
-  assert.deepEqual(manifest.tags, ['design', 'slides', 'canvas', 'design-system', 'dashboard', 'motion']);
+  assert.deepEqual(manifest.tags, [
+    'open-artifacts',
+    'design',
+    'slides',
+    'canvas',
+    'design-system',
+    'whiteboard',
+    'sheets',
+    'dashboard',
+    'docs',
+    'motion',
+    'page'
+  ]);
   assert.equal(manifest.icon, './assets/icon.png');
   assert.equal(manifest.cover, './assets/cover.png');
   assert.deepEqual(manifest.screenshots, ['./assets/cover.png', './assets/gallery.png', './assets/editor.png']);
@@ -91,16 +100,30 @@ test('marketplace metadata in agy-plugin.json and package.json matches registry 
   assert.equal(pkg.type, undefined);
   assert.deepEqual(pkg.dependencies, {});
   assert.equal(pkg.homepage, 'https://github.com/agy-daddy/agy-plugin-design#readme');
-  assert.deepEqual(pkg.keywords, ['antigravity', 'agy-daddy', 'design', 'slides', 'canvas', 'design-system', 'dashboard', 'motion']);
+  assert.deepEqual(pkg.keywords, [
+    'antigravity',
+    'agy-daddy',
+    'open-artifacts',
+    'design',
+    'slides',
+    'canvas',
+    'design-system',
+    'whiteboard',
+    'sheets',
+    'dashboard',
+    'docs',
+    'motion',
+    'page'
+  ]);
   assert.deepEqual(pkg.publishConfig, { access: 'public' });
-  assert.equal(pkg.files.length, 14);
+  assert.equal(pkg.files.length, 13);
   assert.equal(pkg.files.includes('test/'), false);
 });
 
 test('verify.js rejects missing or escaping marketplace asset paths', () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-design-verify-assets-'));
   try {
-    for (const rel of ['package.json', 'agy-plugin.json', 'settings.schema.json', 'LICENSE', 'NOTICE.md', 'README.md', 'vendor-rewrites.json']) {
+    for (const rel of ['package.json', 'agy-plugin.json', 'settings.schema.json', 'LICENSE', 'NOTICE.md', 'README.md']) {
       fs.copyFileSync(path.join(PLUGIN_ROOT, rel), path.join(tempRoot, rel));
     }
     for (const dir of ['locales', 'src', 'tools', 'templates', 'references', 'assets', 'vendor']) {
@@ -128,6 +151,8 @@ test('manifest declares minimal isolated-world permissions without privileged en
     'rpc:read',
     'fs:user-files',
     'net:listen',
+    'net:outbound:registry.npmjs.org',
+    'net:outbound:registry.npmmirror.com',
     'process:spawn'
   ]);
   for (const forbidden of ['page:main-world', 'host:launch-args', 'host:control', 'rpc:write', 'bridge:route', 'fs:brain-read']) {

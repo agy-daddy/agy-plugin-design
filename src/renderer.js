@@ -1373,6 +1373,14 @@ async function mount(ctx, mountOptions = {}) {
   const stopThemeSub = ctx.state?.subscribe?.('state:host.theme@1', (val) => {
     if (val?.effectiveMode === 'dark' || val?.effectiveMode === 'light') {
       effectiveScheme = val.effectiveMode;
+      if (workbenchIframe?.contentWindow) {
+        try {
+          workbenchIframe.contentWindow.postMessage({
+            type: 'agy-design:set-scheme',
+            scheme: effectiveScheme
+          }, '*');
+        } catch {}
+      }
     }
   });
 
@@ -1425,7 +1433,11 @@ async function mount(ctx, mountOptions = {}) {
       void refreshWorkspacePermissionState();
       return;
     }
-    if (data.type === 'agy-design:prompt-request' && data.starter) {
+    if (data.type === 'agy-design:open-external' && data.url) {
+      void invokeBackend('design.openExternal', [data.url]);
+      return;
+    }
+    if ((data.type === 'agy-design:prompt-request' || data.type === 'agy-design:prompt') && data.starter) {
       void handlePromptDelivery(data.starter).then((res) => {
         try {
           workbenchIframe?.contentWindow?.postMessage?.({

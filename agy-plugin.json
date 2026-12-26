@@ -17,25 +17,30 @@
     "en": "Agy Design Studio"
   },
   "description": {
-    "zh-CN": "本地优先的 Antigravity 可视化设计工作台：统一管理幻灯片、无限画布、设计系统、数据看板与动效五类作品",
-    "zh-TW": "本地優先的 Antigravity 視覺化設計工作台：統一管理投影片、無限畫布、設計系統、數據儀表板與動效五類作品",
-    "ja": "Antigravity 向けローカルファーストのビジュアルデザインスタジオ：スライド・無限キャンバス・デザインシステム・ダッシュボード・モーションを一元管理",
-    "ko": "Antigravity용 로컬 우선 비주얼 디자인 스튜디오: 슬라이드, 무한 캔버스, 디자인 시스템, 대시보드, 모션 프로젝트를 통합 관리",
-    "es": "Estudio de diseño visual local-first para Antigravity: gestiona diapositivas, lienzo infinito, sistema de diseño, paneles y animaciones en un solo lugar",
-    "pt": "Estúdio de design visual local-first para Antigravity: gerencie slides, tela infinita, design system, dashboards e animações em um único painel",
-    "fr": "Studio de design visuel local-first pour Antigravity : gérez diapositives, canevas infini, design system, tableaux de bord et animations au même endroit",
-    "ru": "Локальная визуальная дизайн-студия для Antigravity: единое управление слайдами, бесконечным холстом, дизайн-системой, дашбордами и анимацией",
-    "it": "Studio di design visivo local-first per Antigravity: gestisci presentazioni, canvas infinito, design system, dashboard e animazioni in un unico spazio",
-    "en": "Local-first visual design studio for Antigravity: manage slides, canvas, design system, dashboard, and motion projects in one workspace gallery"
+    "zh-CN": "基于 Open Artifacts 的本地可视化设计工作台：统一管理幻灯片、设计画布、设计系统、白板、电子表格、数据看板、协作文档、短动画与自由页面九类作品与模板",
+    "zh-TW": "基於 Open Artifacts 的本機視覺化設計工作台：統一管理投影片、設計畫布、設計系統、白板、試算表、資料看板、協作文件、短動畫與自由頁面九類作品與範本",
+    "ja": "Open Artifacts 搭載のローカルデザインスタジオ：スライド・デザイン・デザインシステム・ホワイトボード・スプレッドシート・データ・ドキュメント・モーション・ページの 9 種類とテンプレートを一元管理",
+    "ko": "Open Artifacts 기반 로컬 디자인 스튜디오: 슬라이드, 디자인, 디자인 시스템, 화이트보드, 시트, 데이터, 문서, 모션, 페이지 9종과 템플릿을 한곳에서 관리",
+    "es": "Estudio visual local con Open Artifacts: gestiona 9 tipos de artefactos (diapositivas, diseño, sistema de diseño, pizarra, hojas, datos, documentos, animación, páginas) y plantillas",
+    "pt": "Estúdio visual local com Open Artifacts: gerencie 9 tipos de artefatos (slides, design, design system, quadro branco, planilhas, dados, docs, animação, páginas) e modelos",
+    "fr": "Studio visuel local propulsé par Open Artifacts : gérez 9 types d'artefacts (diapositives, design, design system, tableau blanc, feuilles, données, docs, animation, pages) et modèles",
+    "ru": "Локальная студия на базе Open Artifacts: 9 типов артефактов (слайды, дизайн, дизайн-система, доска, таблицы, данные, документы, анимация, страницы) и шаблоны",
+    "it": "Studio visivo locale con Open Artifacts: gestisci 9 tipi di artefatti (slide, design, design system, lavagna, fogli, dati, documenti, animazione, pagine) e modelli",
+    "en": "Local-first visual studio powered by Open Artifacts: manage 9 artifact types (slides, design, design system, whiteboard, sheets, data, docs, motion, page) and templates in one workspace"
   },
   "category": "design",
   "tags": [
+    "open-artifacts",
     "design",
     "slides",
     "canvas",
     "design-system",
+    "whiteboard",
+    "sheets",
     "dashboard",
-    "motion"
+    "docs",
+    "motion",
+    "page"
   ],
   "icon": "./assets/icon.png",
   "cover": "./assets/cover.png",
@@ -99,6 +104,8 @@
     "rpc:read",
     "fs:user-files",
     "net:listen",
+    "net:outbound:registry.npmjs.org",
+    "net:outbound:registry.npmmirror.com",
     "process:spawn"
   ],
   "contributes": {
@@ -227,6 +234,81 @@
           "ru": "Открыть редактор анимации (Motion)",
           "it": "Apri editor animazioni (Motion)",
           "en": "Open Motion Editor"
+        }
+      },
+      {
+        "id": "design.skill.whiteboard",
+        "title": {
+          "zh-CN": "打开白板编辑器 (Whiteboard)",
+          "zh-TW": "開啟白板編輯器 (Whiteboard)",
+          "ja": "ホワイトボードを開く (Whiteboard)",
+          "ko": "화이트보드 편집기 열기 (Whiteboard)",
+          "es": "Abrir pizarra (Whiteboard)",
+          "pt": "Abrir quadro branco (Whiteboard)",
+          "fr": "Ouvrir le tableau blanc (Whiteboard)",
+          "ru": "Открыть белую доску (Whiteboard)",
+          "it": "Apri lavagna (Whiteboard)",
+          "en": "Open Whiteboard Editor"
+        }
+      },
+      {
+        "id": "design.skill.sheets",
+        "title": {
+          "zh-CN": "打开电子表格编辑器 (Sheets)",
+          "zh-TW": "開啟試算表編輯器 (Sheets)",
+          "ja": "スプレッドシートを開く (Sheets)",
+          "ko": "시트 편집기 열기 (Sheets)",
+          "es": "Abrir hojas de cálculo (Sheets)",
+          "pt": "Abrir planilhas (Sheets)",
+          "fr": "Ouvrir le tableur (Sheets)",
+          "ru": "Открыть таблицы (Sheets)",
+          "it": "Apri fogli di calcolo (Sheets)",
+          "en": "Open Sheets Editor"
+        }
+      },
+      {
+        "id": "design.skill.docs",
+        "title": {
+          "zh-CN": "打开协作文档编辑器 (Docs)",
+          "zh-TW": "開啟協作文件編輯器 (Docs)",
+          "ja": "ドキュメントエディターを開く (Docs)",
+          "ko": "문서 편집기 열기 (Docs)",
+          "es": "Abrir editor de documentos (Docs)",
+          "pt": "Abrir editor de documentos (Docs)",
+          "fr": "Ouvrir l'éditeur de documents (Docs)",
+          "ru": "Открыть редактор документов (Docs)",
+          "it": "Apri editor documenti (Docs)",
+          "en": "Open Docs Editor"
+        }
+      },
+      {
+        "id": "design.skill.page",
+        "title": {
+          "zh-CN": "打开自由页面编辑器 (Page)",
+          "zh-TW": "開啟自由頁面編輯器 (Page)",
+          "ja": "ページエディターを開く (Page)",
+          "ko": "페이지 편집기 열기 (Page)",
+          "es": "Abrir editor de páginas (Page)",
+          "pt": "Abrir editor de páginas (Page)",
+          "fr": "Ouvrir l'éditeur de pages (Page)",
+          "ru": "Открыть редактор страниц (Page)",
+          "it": "Apri editor pagine (Page)",
+          "en": "Open Page Editor"
+        }
+      },
+      {
+        "id": "design.openTemplates",
+        "title": {
+          "zh-CN": "打开 Open Artifacts 模板市场",
+          "zh-TW": "開啟 Open Artifacts 範本市集",
+          "ja": "Open Artifacts テンプレートを開く",
+          "ko": "Open Artifacts 템플릿 열기",
+          "es": "Abrir plantillas de Open Artifacts",
+          "pt": "Abrir modelos do Open Artifacts",
+          "fr": "Ouvrir les modèles Open Artifacts",
+          "ru": "Открыть шаблоны Open Artifacts",
+          "it": "Apri modelli Open Artifacts",
+          "en": "Open Open Artifacts Templates"
         }
       }
     ],
