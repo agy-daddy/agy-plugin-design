@@ -403,8 +403,34 @@ const DESIGN_STYLES = `
   gap: 8px;
   flex-wrap: wrap;
 }
+
+.agy-design-workbench[data-surface="sidebar"][data-right-rail-visible="true"] .agy-design-header {
+  padding-right: 54px;
+}
+
+.agy-design-workbench[data-surface="fallback"][data-right-rail-visible="true"] {
+  right: 52px;
+}
+`.trim();
+
+const LEFT_SIDEBAR_NAV_STYLES = `
+@keyframes agy-design-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.agy-design-spin {
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .agy-design-spin {
+    animation: agy-design-spin 0.8s linear infinite;
+  }
+}
 `.trim();
 
 module.exports = {
-  DESIGN_STYLES
+  DESIGN_STYLES,
+  LEFT_SIDEBAR_NAV_STYLES
 };
