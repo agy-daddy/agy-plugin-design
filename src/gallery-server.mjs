@@ -479,7 +479,7 @@ export function createGalleryServer(options = {}) {
       if (!server) return;
       const srv = server;
       server = null;
-      await new Promise((resolve) => srv.close(() => resolve()));
+      await new Promise((resolve) => srv.close(() => resolve(undefined)));
     }
   };
 }
