@@ -116,6 +116,14 @@ function verify() {
   assert(manifest.publisher === 'agy-daddy', 'agy-plugin.json publisher must be agy-daddy');
   assert(manifest.world === 'isolated', 'agy-plugin.json world must be isolated');
   assert(!manifest.contributes?.['topbar.popovers'], 'agy-plugin.json must not declare topbar.popovers');
+  if (manifest.contributes?.['rightSidebar.entries'] !== undefined) {
+    const rsEntries = manifest.contributes['rightSidebar.entries'];
+    assert(Array.isArray(rsEntries) && rsEntries.length > 0, 'agy-plugin.json rightSidebar.entries must be a non-empty array');
+    for (const entry of rsEntries) {
+      assertLocaleMap10(entry.label, `agy-plugin.json rightSidebar entry ${entry.id} label`);
+      assertLocaleMap10(entry.title, `agy-plugin.json rightSidebar entry ${entry.id} title`);
+    }
+  }
   assert(Boolean(manifest.consumes?.['zh-cn']), 'agy-plugin.json must declare optional consumes["zh-cn"]');
   assertLocaleMap10(manifest.displayName, 'agy-plugin.json displayName');
   assertLocaleMap10(manifest.description, 'agy-plugin.json description');

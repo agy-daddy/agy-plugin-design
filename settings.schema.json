@@ -42,6 +42,64 @@
       }
     },
     {
+      "key": "showLeftSidebarEntry",
+      "type": "boolean",
+      "default": true,
+      "label": {
+        "zh-CN": "显示左侧边栏增强视图入口",
+        "zh-TW": "顯示左側邊欄增強視圖入口",
+        "ja": "左サイドバー拡張ビューに入口を表示",
+        "ko": "왼쪽 사이드바 향상 보기에 항목 표시",
+        "es": "Mostrar entrada en la vista mejorada de la barra lateral izquierda",
+        "pt": "Mostrar entrada na visualização aprimorada da barra lateral esquerda",
+        "fr": "Afficher l'entrée dans la vue enrichie de la barre latérale gauche",
+        "ru": "Показывать пункт в улучшенной левой боковой панели",
+        "it": "Mostra voce nella vista avanzata della barra laterale sinistra",
+        "en": "Show left sidebar enhanced-view entry"
+      },
+      "description": {
+        "zh-CN": "在左侧边栏增强视图「插件」「自动化」导航区挂载设计工作台入口",
+        "zh-TW": "在左側邊欄增強視圖「外掛」「自動化」導覽區掛載設計工作台入口",
+        "ja": "左サイドバー拡張ビューの「プラグイン」「自動化」ナビゲーションにデザインスタジオの入口を表示します",
+        "ko": "왼쪽 사이드바 향상 보기의 '플러그인'·'자동화' 탐색 영역에 디자인 스튜디오 항목을 표시합니다",
+        "es": "Montar la entrada de Design Studio en la sección de navegación de Plugins y Automatizaciones de la barra lateral izquierda",
+        "pt": "Exibir a entrada do Design Studio na seção de navegação de Plugins e Automações da barra lateral esquerda",
+        "fr": "Afficher l'entrée Design Studio dans la section de navigation Plugins et Automatisations de la barre latérale gauche",
+        "ru": "Закрепить вход в Design Studio в разделе навигации «Плагины» и «Автоматизация» левой боковой панели",
+        "it": "Mostra la voce Design Studio nella sezione di navigazione Plugin e Automazioni della barra laterale sinistra",
+        "en": "Mount the Design Studio entry in the Plugins & Automations nav section of the enhanced left sidebar"
+      }
+    },
+    {
+      "key": "showRightSidebarEntry",
+      "type": "boolean",
+      "default": true,
+      "label": {
+        "zh-CN": "显示右侧边栏插件入口",
+        "zh-TW": "顯示右側邊欄外掛入口",
+        "ja": "右サイドバープラグイン入口を表示",
+        "ko": "오른쪽 사이드바 플러그인 항목 표시",
+        "es": "Mostrar entrada de plugin en la barra lateral derecha",
+        "pt": "Mostrar entrada de plugin na barra lateral direita",
+        "fr": "Afficher l'entrée de plugin dans la barre latérale droite",
+        "ru": "Показывать значок плагина на правой боковой панели",
+        "it": "Mostra voce plugin nella barra laterale destra",
+        "en": "Show right sidebar plugin entry"
+      },
+      "description": {
+        "zh-CN": "在窗口右侧边栏插件入口栏挂载设计工作台图标入口",
+        "zh-TW": "在視窗右側邊欄外掛入口列掛載設計工作台圖示入口",
+        "ja": "ウィンドウ右側のプラグイン入口バーにデザインスタジオのアイコンを表示します",
+        "ko": "창 오른쪽 사이드바 플러그인 표시줄에 디자인 스튜디오 아이콘을 표시합니다",
+        "es": "Montar el icono de Design Studio en la barra de entradas de plugins de la barra lateral derecha",
+        "pt": "Exibir o ícone do Design Studio na barra de plugins da barra lateral direita",
+        "fr": "Afficher l'icône Design Studio dans la barre de plugins de la barre latérale droite",
+        "ru": "Закрепить значок Design Studio на панели плагинов справа",
+        "it": "Mostra l'icona di Design Studio nella barra dei plugin della barra laterale destra",
+        "en": "Mount the Design Studio icon entry in the right sidebar plugin rail"
+      }
+    },
+    {
       "key": "openMode",
       "type": "enum",
       "default": "sidebar",

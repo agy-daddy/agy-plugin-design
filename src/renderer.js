@@ -1,10 +1,12 @@
 'use strict';
 
-const { DESIGN_STYLES } = require('./styles');
+const { DESIGN_STYLES, LEFT_SIDEBAR_NAV_STYLES } = require('./styles');
 const { DEFAULT_LOCALE, extractLocaleFromPayload, t: tr } = require('./i18n');
 
 const DEFAULT_SETTINGS = Object.freeze({
   showTopbarButton: true,
+  showLeftSidebarEntry: true,
+  showRightSidebarEntry: true,
   openMode: 'sidebar',
   shortcut: 'Mod+Alt+P',
   port: 3481,
@@ -21,6 +23,21 @@ const SPIN_ICON_SVG = '<svg class="agy-design-spin" width="13.5" height="13.5" v
   + '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>'
   + '</svg>';
 
+const SIDEBAR_DESIGN_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+  + '<polygon points="12 2 2 7 12 12 22 7 12 2"/>'
+  + '<polyline points="2 17 12 22 22 17"/>'
+  + '<polyline points="2 12 12 17 22 12"/>'
+  + '</svg>';
+
+const SIDEBAR_SPIN_ICON_SVG = '<svg class="agy-design-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">'
+  + '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>'
+  + '</svg>';
+
+const LEFT_SIDEBAR_HOST_ID = 'agy-sidebar-enhanced-root';
+const LEFT_SIDEBAR_NAV_BTN_ID = 'agy-design-sidebar-nav-btn';
+const LEFT_SIDEBAR_NAV_STYLE_ID = 'agy-design-sidebar-nav-style';
+const RIGHT_SIDEBAR_ENTRY_ID = 'design-studio';
+
 const WORKBENCH_TIMEOUT_MS = 8000;
 const SUCCESS_THROTTLE_MS = 2000;
 const CSP_HANDSHAKE_TIMEOUT_MS = 1500;
@@ -34,6 +51,8 @@ function normalizeSettings(raw = {}) {
     ...DEFAULT_SETTINGS,
     ...(raw && typeof raw === 'object' ? raw : {}),
     showTopbarButton: raw?.showTopbarButton !== false,
+    showLeftSidebarEntry: raw?.showLeftSidebarEntry !== false,
+    showRightSidebarEntry: raw?.showRightSidebarEntry !== false,
     openMode: raw?.openMode === 'browser' ? 'browser' : 'sidebar',
     shortcut: typeof raw?.shortcut === 'string' ? raw.shortcut : DEFAULT_SETTINGS.shortcut
   };
@@ -209,6 +228,19 @@ async function mount(ctx, mountOptions = {}) {
   let hasExplicitLocale = false;
   let contextCascadeId = '';
   let stopUnit = null;
+  let rightSidebarHandle = null;
+  let lastRightSidebarSig = '';
+  let leftSidebarHostEl = null;
+  let leftSidebarShadowRoot = null;
+  let leftSidebarNavEl = null;
+  let leftSidebarNavStyleEl = null;
+  let leftSidebarNavBtnEl = null;
+  let leftSidebarNavIconEl = null;
+  let leftSidebarNavLabelEl = null;
+  let leftSidebarLastBusyIcon = null;
+  let leftSidebarShadowObserver = null;
+  let observedLeftSidebarShadowRoot = null;
+  let leftSidebarDocObserver = null;
   let auxHostEl = null;
   let auxStripEl = null;
   let auxObserver = null;
@@ -330,7 +362,9 @@ async function mount(ctx, mountOptions = {}) {
   }
 
   function setCapsuleBusy(busy) {
-    if (isDisposed || !stopUnit) return;
+    if (isDisposed) return;
+    syncEntryChromeState(busy);
+    if (!stopUnit) return;
     try {
       void ctx.topbar.updateUnit('design', {
         label: busy ? tr(activeLocale, 'unit.opening') : tr(activeLocale, 'unit.label'),
@@ -339,6 +373,84 @@ async function mount(ctx, mountOptions = {}) {
         title: busy ? tr(activeLocale, 'unit.openingTitle') : tr(activeLocale, 'unit.title')
       }).catch?.(() => {});
     } catch {}
+  }
+
+  function isRightSidebarRailVisible() {
+    const sr = getShadowRoot();
+    const rail = /** @type {HTMLElement | null} */ (sr?.querySelector?.('#agy-right-sidebar-rail') || null);
+    if (!rail || rail.hidden) return false;
+    if (rail.getAttribute?.('data-entry-count') === '0') return false;
+    if (rail.style?.getPropertyValue?.('display') === 'none' || rail.style?.display === 'none') return false;
+    return true;
+  }
+
+  function syncWorkbenchRightRailClearance() {
+    if (!workbenchEl) return;
+    workbenchEl.setAttribute('data-right-rail-visible', isRightSidebarRailVisible() ? 'true' : 'false');
+  }
+
+  function closeConflictingRightSidebarPanel() {
+    const sr = getShadowRoot();
+    const panel = /** @type {HTMLElement | null} */ (sr?.querySelector?.('#agy-right-sidebar-panel') || null);
+    if (!panel || panel.hidden) return;
+    const closeBtn = /** @type {HTMLElement | null} */ (sr?.querySelector?.('#agy-right-panel-close-btn') || null);
+    if (closeBtn && typeof closeBtn.click === 'function') {
+      try { closeBtn.click(); } catch {}
+    }
+  }
+
+  function handleEntryToggleClick() {
+    if (inFlightPromise || lastErrorRes || settings.openMode === 'browser' || !isWorkbenchOpen) {
+      void triggerOpen();
+      return;
+    }
+    hideWorkbench();
+  }
+
+  function updateLeftSidebarNavChrome(busy) {
+    if (!leftSidebarNavBtnEl) return;
+    const active = Boolean(isWorkbenchOpen && settings.openMode !== 'browser');
+    const labelText = busy ? tr(activeLocale, 'unit.opening') : tr(activeLocale, 'sidebarNav.label');
+    const titleText = busy
+      ? tr(activeLocale, 'unit.openingTitle')
+      : (active ? tr(activeLocale, 'rightSidebar.closeTitle') : tr(activeLocale, 'sidebarNav.title'));
+    leftSidebarNavBtnEl.setAttribute('data-active', active ? 'true' : 'false');
+    leftSidebarNavBtnEl.setAttribute('data-busy', busy ? 'true' : 'false');
+    leftSidebarNavBtnEl.setAttribute('aria-label', labelText);
+    leftSidebarNavBtnEl.setAttribute('title', titleText);
+    if (leftSidebarNavLabelEl) {
+      leftSidebarNavLabelEl.textContent = labelText;
+    }
+    if (leftSidebarNavIconEl && leftSidebarLastBusyIcon !== busy) {
+      leftSidebarLastBusyIcon = busy;
+      leftSidebarNavIconEl.innerHTML = busy ? SIDEBAR_SPIN_ICON_SVG : SIDEBAR_DESIGN_ICON_SVG;
+    }
+  }
+
+  function updateRightSidebarEntryChrome(busy) {
+    if (isDisposed || !rightSidebarHandle || typeof rightSidebarHandle.update !== 'function') return;
+    const active = Boolean(isWorkbenchOpen && settings.openMode !== 'browser');
+    const label = tr(activeLocale, 'rightSidebar.label');
+    const title = busy
+      ? tr(activeLocale, 'unit.openingTitle')
+      : (active ? tr(activeLocale, 'rightSidebar.closeTitle') : tr(activeLocale, 'sidebarNav.title'));
+    const tone = (busy || active) ? 'accent' : '';
+    const iconSvg = busy ? SPIN_ICON_SVG : DESIGN_ICON_SVG;
+    const sig = `${activeLocale}|${busy ? '1' : '0'}|${active ? '1' : '0'}|${label}|${title}|${tone}`;
+    if (sig === lastRightSidebarSig) return;
+    lastRightSidebarSig = sig;
+    try {
+      const res = rightSidebarHandle.update({ label, title, iconSvg, tone });
+      if (res && typeof res.catch === 'function') {
+        res.catch(() => {});
+      }
+    } catch {}
+  }
+
+  function syncEntryChromeState(busyOverride) {
+    const busy = typeof busyOverride === 'boolean' ? busyOverride : Boolean(inFlightPromise);
+    updateLeftSidebarNavChrome(busy);
+    updateRightSidebarEntryChrome(busy);
   }
 
   function getShadowRoot() {
@@ -798,10 +910,14 @@ async function mount(ctx, mountOptions = {}) {
       }
       autoOpenedAuxSidebar = false;
     }
+    if (!opts.disposing) {
+      syncEntryChromeState(Boolean(inFlightPromise));
+    }
   }
 
   function showWorkbench() {
     isWorkbenchOpen = true;
+    closeConflictingRightSidebarPanel();
     if (auxHostEl) {
       ensureAuxSidebarExpanded();
       syncSidebarHostBounds();
@@ -812,6 +928,8 @@ async function mount(ctx, mountOptions = {}) {
     if (workbenchEl) {
       workbenchEl.setAttribute('data-hidden', 'false');
     }
+    syncWorkbenchRightRailClearance();
+    syncEntryChromeState(Boolean(inFlightPromise));
   }
 
   function createWorkbenchPanel(surface) {
@@ -921,6 +1039,7 @@ async function mount(ctx, mountOptions = {}) {
     workbenchExternalBtn = externalBtn;
     workbenchCloseBtn = closeBtn;
     workbenchBody = body;
+    syncWorkbenchRightRailClearance();
     return panel;
   }
 
@@ -1350,6 +1469,231 @@ async function mount(ctx, mountOptions = {}) {
     }
   }
 
+  function disposeRightSidebarEntry() {
+    if (!rightSidebarHandle) {
+      lastRightSidebarSig = '';
+      return;
+    }
+    const handle = rightSidebarHandle;
+    rightSidebarHandle = null;
+    lastRightSidebarSig = '';
+    try {
+      const res = handle.dispose?.();
+      if (res && typeof res.catch === 'function') {
+        res.catch(() => {});
+      }
+    } catch {}
+  }
+
+  function syncRightSidebarEntry() {
+    if (isDisposed) return;
+    if (!settings.showRightSidebarEntry || typeof ctx?.rightSidebar?.registerEntry !== 'function') {
+      disposeRightSidebarEntry();
+      syncWorkbenchRightRailClearance();
+      return;
+    }
+    if (!rightSidebarHandle) {
+      const busy = Boolean(inFlightPromise);
+      const active = Boolean(isWorkbenchOpen && settings.openMode !== 'browser');
+      const label = tr(activeLocale, 'rightSidebar.label');
+      const title = busy
+        ? tr(activeLocale, 'unit.openingTitle')
+        : (active ? tr(activeLocale, 'rightSidebar.closeTitle') : tr(activeLocale, 'sidebarNav.title'));
+      const tone = (busy || active) ? 'accent' : '';
+      const iconSvg = busy ? SPIN_ICON_SVG : DESIGN_ICON_SVG;
+      try {
+        rightSidebarHandle = ctx.rightSidebar.registerEntry({
+          id: RIGHT_SIDEBAR_ENTRY_ID,
+          order: 48,
+          label,
+          title,
+          iconSvg,
+          tone,
+          onClick() {
+            handleEntryToggleClick();
+          }
+        });
+        lastRightSidebarSig = `${activeLocale}|${busy ? '1' : '0'}|${active ? '1' : '0'}|${label}|${title}|${tone}`;
+      } catch {
+        rightSidebarHandle = null;
+        lastRightSidebarSig = '';
+      }
+    } else {
+      updateRightSidebarEntryChrome(Boolean(inFlightPromise));
+    }
+    syncWorkbenchRightRailClearance();
+  }
+
+  function findEnhancedSidebarNav() {
+    if (!doc) return { hostEl: null, sr: null, navEl: null };
+    const hostEl = doc.getElementById?.(LEFT_SIDEBAR_HOST_ID)
+      || doc.querySelector?.(`#${LEFT_SIDEBAR_HOST_ID}`)
+      || null;
+    const sr = hostEl?.shadowRoot || null;
+    const navEl = sr?.querySelector?.('nav.agy-sb-nav[data-section="sidebar-nav"]')
+      || sr?.querySelector?.('nav.agy-sb-nav')
+      || null;
+    return { hostEl, sr, navEl };
+  }
+
+  function disconnectLeftSidebarShadowObserver() {
+    if (leftSidebarShadowObserver) {
+      try { leftSidebarShadowObserver.disconnect(); } catch {}
+      leftSidebarShadowObserver = null;
+    }
+    observedLeftSidebarShadowRoot = null;
+  }
+
+  function disconnectLeftSidebarDocObserver() {
+    if (leftSidebarDocObserver) {
+      try { leftSidebarDocObserver.disconnect(); } catch {}
+      leftSidebarDocObserver = null;
+    }
+  }
+
+  function stopLeftSidebarWatchers() {
+    disconnectLeftSidebarShadowObserver();
+    disconnectLeftSidebarDocObserver();
+  }
+
+  function unmountLeftSidebarNavEntry() {
+    disconnectLeftSidebarShadowObserver();
+    if (leftSidebarNavBtnEl && typeof leftSidebarNavBtnEl.remove === 'function') {
+      try { leftSidebarNavBtnEl.remove(); } catch {}
+    }
+    if (leftSidebarNavStyleEl && typeof leftSidebarNavStyleEl.remove === 'function') {
+      try { leftSidebarNavStyleEl.remove(); } catch {}
+    }
+    if (leftSidebarShadowRoot && typeof leftSidebarShadowRoot.querySelector === 'function') {
+      try {
+        const staleBtn = leftSidebarShadowRoot.querySelector(`#${LEFT_SIDEBAR_NAV_BTN_ID}`);
+        staleBtn?.remove?.();
+        const staleStyle = leftSidebarShadowRoot.querySelector(`#${LEFT_SIDEBAR_NAV_STYLE_ID}`);
+        staleStyle?.remove?.();
+      } catch {}
+    }
+    leftSidebarHostEl = null;
+    leftSidebarShadowRoot = null;
+    leftSidebarNavEl = null;
+    leftSidebarNavStyleEl = null;
+    leftSidebarNavBtnEl = null;
+    leftSidebarNavIconEl = null;
+    leftSidebarNavLabelEl = null;
+    leftSidebarLastBusyIcon = null;
+  }
+
+  function ensureLeftSidebarDocObserver() {
+    if (isDisposed || !settings.showLeftSidebarEntry) return;
+    if (leftSidebarDocObserver) return;
+    if (typeof globalThis.MutationObserver !== 'function') return;
+    if (doc?.documentElement?.getAttribute?.('data-agy-shared-dom-signal') === '1') return;
+    const target = doc?.body || doc?.documentElement || null;
+    if (!target) return;
+    try {
+      leftSidebarDocObserver = new globalThis.MutationObserver(() => {
+        if (!isDisposed) syncLeftSidebarNavEntry();
+      });
+      leftSidebarDocObserver.observe(target, { childList: true, subtree: true });
+    } catch {
+      leftSidebarDocObserver = null;
+    }
+  }
+
+  function ensureLeftSidebarShadowObserver(sr) {
+    if (!sr || typeof globalThis.MutationObserver !== 'function') return;
+    if (leftSidebarShadowObserver && observedLeftSidebarShadowRoot === sr) return;
+    disconnectLeftSidebarShadowObserver();
+    try {
+      leftSidebarShadowObserver = new globalThis.MutationObserver(() => {
+        if (!isDisposed) syncLeftSidebarNavEntry();
+      });
+      leftSidebarShadowObserver.observe(sr, { childList: true });
+      observedLeftSidebarShadowRoot = sr;
+    } catch {
+      leftSidebarShadowObserver = null;
+      observedLeftSidebarShadowRoot = null;
+    }
+  }
+
+  function syncLeftSidebarNavEntry() {
+    if (isDisposed) return false;
+    if (!settings.showLeftSidebarEntry) {
+      stopLeftSidebarWatchers();
+      unmountLeftSidebarNavEntry();
+      return false;
+    }
+    ensureLeftSidebarDocObserver();
+    const { hostEl, sr, navEl } = findEnhancedSidebarNav();
+    if (!sr || !navEl) {
+      if (leftSidebarNavBtnEl) {
+        unmountLeftSidebarNavEntry();
+      }
+      if (sr) {
+        ensureLeftSidebarShadowObserver(sr);
+      }
+      return false;
+    }
+    if (
+      leftSidebarNavBtnEl
+      && (leftSidebarNavBtnEl.parentElement || leftSidebarNavBtnEl.parentNode) === navEl
+      && leftSidebarShadowRoot === sr
+    ) {
+      ensureLeftSidebarShadowObserver(sr);
+      updateLeftSidebarNavChrome(Boolean(inFlightPromise));
+      return true;
+    }
+    if (!doc?.createElement) return false;
+    if (typeof sr.querySelector === 'function') {
+      try {
+        sr.querySelector(`#${LEFT_SIDEBAR_NAV_BTN_ID}`)?.remove?.();
+        sr.querySelector(`#${LEFT_SIDEBAR_NAV_STYLE_ID}`)?.remove?.();
+      } catch {}
+    }
+    const styleEl = doc.createElement('style');
+    styleEl.id = LEFT_SIDEBAR_NAV_STYLE_ID;
+    styleEl.setAttribute('data-agy-plugin', 'agy-daddy.design');
+    styleEl.textContent = LEFT_SIDEBAR_NAV_STYLES;
+    sr.appendChild(styleEl);
+
+    const btn = doc.createElement('button');
+    btn.type = 'button';
+    btn.id = LEFT_SIDEBAR_NAV_BTN_ID;
+    btn.className = 'agy-sb-nav-btn';
+    btn.setAttribute('data-agy-plugin', 'agy-daddy.design');
+    btn.setAttribute('data-agy-design-nav', 'true');
+    btn.setAttribute('data-action', 'open-design');
+    btn.setAttribute('data-nav-item', 'design');
+    btn.setAttribute('data-active', 'false');
+
+    const iconSpan = doc.createElement('span');
+    iconSpan.className = 'agy-sb-node-icon';
+    iconSpan.setAttribute('data-agy-design-nav-icon', 'true');
+
+    const labelSpan = doc.createElement('span');
+    labelSpan.className = 'agy-sb-label';
+    labelSpan.setAttribute('data-agy-design-nav-label', 'true');
+
+    btn.appendChild(iconSpan);
+    btn.appendChild(labelSpan);
+    btn.addEventListener('click', (ev) => {
+      ev?.stopPropagation?.();
+      handleEntryToggleClick();
+    });
+    navEl.appendChild(btn);
+
+    leftSidebarHostEl = hostEl;
+    leftSidebarShadowRoot = sr;
+    leftSidebarNavEl = navEl;
+    leftSidebarNavStyleEl = styleEl;
+    leftSidebarNavBtnEl = btn;
+    leftSidebarNavIconEl = iconSpan;
+    leftSidebarNavLabelEl = labelSpan;
+    leftSidebarLastBusyIcon = null;
+    ensureLeftSidebarShadowObserver(sr);
+    updateLeftSidebarNavChrome(Boolean(inFlightPromise));
+    return true;
+  }
+
   // Subscribe to host locale + zh-cn plugin locale sticky state first
   const stopHostLocaleSub = ctx.state?.subscribe?.('state:host.locale@1', (val) => {
     applyLocalePayload(val, true);
@@ -1368,6 +1712,8 @@ async function mount(ctx, mountOptions = {}) {
   }
 
   syncTopbarUnit();
+  syncRightSidebarEntry();
+  syncLeftSidebarNavEntry();
 
   // Subscriptions: host theme, context cascadeId, prompt/workbench events, settings
   const stopThemeSub = ctx.state?.subscribe?.('state:host.theme@1', (val) => {
@@ -1402,9 +1748,23 @@ async function mount(ctx, mountOptions = {}) {
     }
   });
 
+  const stopHostDomSub = ctx.events?.on?.('host:dom-mutated@1', () => {
+    syncLeftSidebarNavEntry();
+  });
+
+  const stopSidebarViewSub = ctx.events?.on?.('sidebar:view-mode-changed@1', () => {
+    syncLeftSidebarNavEntry();
+  });
+
+  const stopSidebarHealthSub = ctx.state?.subscribe?.('state:sidebar.health@1', () => {
+    syncLeftSidebarNavEntry();
+  });
+
   const stopSettingsSub = ctx.settings?.onChange?.((nextValues) => {
     settings = normalizeSettings(nextValues);
     syncTopbarUnit();
+    syncRightSidebarEntry();
+    syncLeftSidebarNavEntry();
   });
 
   const onMessage = (ev) => {
@@ -1471,6 +1831,7 @@ async function mount(ctx, mountOptions = {}) {
     clearTrackedTimer(wsDebounceTimer);
     wsDebounceTimer = trackTimer(() => {
       wsDebounceTimer = null;
+      syncLeftSidebarNavEntry();
       void refreshWorkspacePermissionState({ fallbackResolve: true });
     }, 300);
   };
@@ -1513,10 +1874,18 @@ async function mount(ctx, mountOptions = {}) {
     stopContextSub,
     stopOpenEvent,
     stopPromptEvent,
+    stopHostDomSub,
+    stopSidebarViewSub,
+    stopSidebarHealthSub,
     stopSettingsSub,
     stopShadowStyles,
     () => { if (typeof stopAuxStyle === 'function') stopAuxStyle(); stopAuxStyle = null; },
     () => { if (typeof stopUnit === 'function') stopUnit(); stopUnit = null; },
+    () => { disposeRightSidebarEntry(); },
+    () => {
+      stopLeftSidebarWatchers();
+      unmountLeftSidebarNavEntry();
+    },
     () => {
       if (win && typeof win.removeEventListener === 'function') {
         win.removeEventListener('message', onMessage);

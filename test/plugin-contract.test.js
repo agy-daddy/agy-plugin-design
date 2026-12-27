@@ -483,3 +483,371 @@ test('Right aux sidebar mounting, 10-locale sticky state sync, non-dismissing pr
     fs.rmSync(tempWs, { recursive: true, force: true });
   }
 });
+
+test('sidebar entry contracts: rightSidebar manifest, settings schema defaults, and normalizeSettings toggles', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'agy-plugin.json'), 'utf8'));
+  const rsEntries = manifest.contributes?.['rightSidebar.entries'];
+  assert.ok(Array.isArray(rsEntries) && rsEntries.length === 1);
+  assert.equal(rsEntries[0].id, 'design-studio');
+  assert.equal(rsEntries[0].order, 48);
+
+  const i18n = require(path.join(PLUGIN_ROOT, 'src', 'i18n.js'));
+  for (const loc of i18n.SUPPORTED_LOCALES) {
+    assert.ok(typeof rsEntries[0].label?.[loc] === 'string' && rsEntries[0].label[loc].trim().length > 0);
+    assert.ok(typeof rsEntries[0].title?.[loc] === 'string' && rsEntries[0].title[loc].trim().length > 0);
+    assert.ok(i18n.t(loc, 'sidebarNav.label').length > 0);
+    assert.ok(i18n.t(loc, 'sidebarNav.title').length > 0);
+    assert.ok(i18n.t(loc, 'rightSidebar.label').length > 0);
+    assert.ok(i18n.t(loc, 'rightSidebar.closeTitle').length > 0);
+  }
+
+  const schema = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'settings.schema.json'), 'utf8'));
+  const leftField = schema.fields.find((f) => f.key === 'showLeftSidebarEntry');
+  const rightField = schema.fields.find((f) => f.key === 'showRightSidebarEntry');
+  assert.ok(leftField && leftField.type === 'boolean' && leftField.default === true);
+  assert.ok(rightField && rightField.type === 'boolean' && rightField.default === true);
+
+  const nodeMod = require(path.join(PLUGIN_ROOT, 'src', 'node.js'));
+  const rendererMod = require(path.join(PLUGIN_ROOT, 'src', 'renderer.js'));
+  for (const mod of [nodeMod, rendererMod]) {
+    assert.equal(mod.normalizeSettings({}).showLeftSidebarEntry, true);
+    assert.equal(mod.normalizeSettings({}).showRightSidebarEntry, true);
+    assert.equal(mod.normalizeSettings({ showLeftSidebarEntry: false }).showLeftSidebarEntry, false);
+    assert.equal(mod.normalizeSettings({ showRightSidebarEntry: false }).showRightSidebarEntry, false);
+    assert.equal(mod.normalizeSettings({ showLeftSidebarEntry: true }).showLeftSidebarEntry, true);
+    assert.equal(mod.normalizeSettings({ showRightSidebarEntry: true }).showRightSidebarEntry, true);
+  }
+});
+
+test('Right sidebar plugin entry: rail registration, toggle, conflicting panel dismissal, locale sync, hot settings, and clean dispose', { skip: !HOST_DIR }, async () => {
+  const { createMockHostHarness } = require(path.join(HOST_DIR, 'sdk', 'mock-harness'));
+  const tempWs = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-design-right-rail-'));
+  const port = 36500 + Math.floor(Math.random() * 2000);
+
+  const harness = createMockHostHarness({
+    onRpc: async (method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'rs-conv-1': {
+              workspaces: [{ workspaceFolderAbsoluteUri: `file://${tempWs}` }],
+              annotations: { title: 'Right Rail Test' }
+            }
+          }
+        };
+      }
+      return {};
+    }
+  });
+
+  const setStickyLocale = (key, value) => {
+    harness.bus.setState('agy-daddy.zh-cn', key, value);
+    harness.mockDoc.dispatchEvent({
+      type: harness.xworldChannelName,
+      detail: {
+        direction: 'to-main',
+        requestId: `rs-loc-${Date.now()}-${Math.random()}`,
+        pluginId: 'agy-daddy.zh-cn',
+        action: 'state.set',
+        key,
+        value
+      }
+    });
+  };
+
+  try {
+    const { port: bridgePort } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort, hostToken: harness.bridge.hostToken });
+    await harness.updatePluginSettings('agy-daddy.design', { port, openMode: 'sidebar', prewarmOnStartup: false });
+
+    // Mount a competing right-sidebar panel plugin to verify dismissal on open
+    await harness.rendererHost.mountPlugin('agy-daddy.other-rs', {
+      mount(ctx) {
+        const handle = ctx.rightSidebar.registerEntry({
+          id: 'other',
+          label: 'Other Panel',
+          order: 10,
+          render(panelBodyEl) {
+            panelBodyEl.textContent = 'other panel content';
+          }
+        });
+        return () => handle.dispose();
+      }
+    });
+
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, {
+      trustLevel: 'T1',
+      grantedPermissions: ['dom:read', 'dom:write', 'rpc:read', 'fs:user-files', 'net:listen', 'process:spawn']
+    });
+    await new Promise((r) => setTimeout(r, 40));
+
+    const hostEl = harness.mockDoc.getElementById('agy-daddy-host');
+    const rail = hostEl.shadowRoot.querySelector('#agy-right-sidebar-rail');
+    assert.ok(rail, 'Host #agy-right-sidebar-rail must exist');
+    assert.equal(rail.hidden, false);
+
+    const entrySel = '[data-agy-slot="right-sidebar-entry:agy-daddy.design:design-studio"]';
+    const rsEntry = rail.querySelector(entrySel);
+    assert.ok(rsEntry, 'Right sidebar Design Studio entry must be rendered');
+    assert.ok(rsEntry.querySelector('svg'), 'Right sidebar entry must render SVG icon');
+    assert.equal(rsEntry.getAttribute('aria-label'), '设计工作台');
+    assert.equal(rsEntry.getAttribute('title'), '打开 Agy Design Studio 设计工作台');
+
+    // Open competing panel first
+    const otherEntry = rail.querySelector('[data-agy-slot="right-sidebar-entry:agy-daddy.other-rs:other"]');
+    assert.ok(otherEntry);
+    otherEntry.click();
+    const rsPanel = hostEl.shadowRoot.querySelector('#agy-right-sidebar-panel');
+    assert.ok(rsPanel);
+    assert.equal(rsPanel.hidden, false, 'Competing right-sidebar panel should be open');
+
+    // Clicking Design Studio entry opens workbench synchronously, clears competing panel, and marks rail visible
+    rsEntry.click();
+    assert.equal(rsPanel.hidden, true, 'Opening Design Studio must close conflicting right-sidebar panel');
+    const wb = hostEl.shadowRoot.querySelector('#agy-design-workbench');
+    assert.ok(wb);
+    assert.equal(wb.getAttribute('data-hidden'), 'false');
+    assert.equal(wb.getAttribute('data-right-rail-visible'), 'true');
+    assert.equal(rsEntry.getAttribute('data-tone'), 'accent');
+
+    // Wait for iframe mount
+    let iframe = null;
+    for (let i = 0; i < 30; i++) {
+      iframe = wb.querySelector('iframe.agy-design-iframe');
+      if (iframe) break;
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    assert.ok(iframe, 'Workbench iframe must mount after clicking right sidebar entry');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(rsEntry.getAttribute('data-tone'), 'accent');
+    assert.equal(rsEntry.getAttribute('title'), '收起 Agy Design Studio 设计工作台');
+
+    // Clicking again toggles workbench closed and clears accent tone
+    rsEntry.click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(wb.getAttribute('data-hidden'), 'true');
+    assert.equal(rsEntry.getAttribute('data-tone'), null);
+
+    // Locale updates propagate to right sidebar entry aria-label & title
+    setStickyLocale('state:host.locale@1', { bcp47: 'en', locale: 'en', lang: 'en' });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(rsEntry.getAttribute('aria-label'), 'Design Studio');
+    assert.equal(rsEntry.getAttribute('title'), 'Open Agy Design Studio');
+
+    setStickyLocale('state:zh-cn.lang@1', { bcp47: 'ja', locale: 'ja', lang: 'ja' });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(rsEntry.getAttribute('aria-label'), 'デザインスタジオ');
+    assert.equal(rsEntry.getAttribute('title'), 'Agy Design Studio を開く');
+
+    // Hot settings toggle removes & restores right sidebar entry
+    await harness.updatePluginSettings('agy-daddy.design', { showRightSidebarEntry: false });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(rail.querySelector(entrySel), null);
+
+    await harness.updatePluginSettings('agy-daddy.design', { showRightSidebarEntry: true });
+    await new Promise((r) => setTimeout(r, 40));
+    const restoredEntry = rail.querySelector(entrySel);
+    assert.ok(restoredEntry);
+    assert.equal(restoredEntry.getAttribute('aria-label'), 'デザインスタジオ');
+
+    await harness.unloadPlugin('agy-daddy.design');
+    assert.equal(rail.querySelector(entrySel), null);
+    harness.assertCleanDispose('agy-daddy.design');
+    await harness.rendererHost.disposePlugin('agy-daddy.other-rs');
+  } finally {
+    await harness.cleanup();
+    fs.rmSync(tempWs, { recursive: true, force: true });
+  }
+});
+
+test('Left sidebar enhanced-view nav entry: mount, toggle, locale sync, hot settings, late-mount/rebuild, and clean dispose', { skip: !HOST_DIR }, async () => {
+  const { createMockHostHarness } = require(path.join(HOST_DIR, 'sdk', 'mock-harness'));
+  const tempWs = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-design-left-nav-'));
+  const port = 38600 + Math.floor(Math.random() * 1200);
+
+  const harness = createMockHostHarness({
+    onRpc: async (method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'ln-conv-1': {
+              workspaces: [{ workspaceFolderAbsoluteUri: `file://${tempWs}` }],
+              annotations: { title: 'Left Nav Test' }
+            }
+          }
+        };
+      }
+      return {};
+    }
+  });
+
+  const emitXworldEvent = (pluginId, topic, payload = {}) => {
+    harness.mockDoc.dispatchEvent({
+      type: harness.xworldChannelName,
+      detail: {
+        direction: 'to-main',
+        requestId: `ln-ev-${Date.now()}-${Math.random()}`,
+        pluginId,
+        action: 'events.emit',
+        topic,
+        payload
+      }
+    });
+  };
+
+  const setStickyLocale = (key, value) => {
+    harness.bus.setState('agy-daddy.zh-cn', key, value);
+    harness.mockDoc.dispatchEvent({
+      type: harness.xworldChannelName,
+      detail: {
+        direction: 'to-main',
+        requestId: `ln-loc-${Date.now()}-${Math.random()}`,
+        pluginId: 'agy-daddy.zh-cn',
+        action: 'state.set',
+        key,
+        value
+      }
+    });
+  };
+
+  const buildSidebarEnhancedDom = (doc) => {
+    const root = doc.createElement('div');
+    root.id = 'agy-sidebar-enhanced-root';
+    const sr = root.attachShadow({ mode: 'open' });
+    const nav = doc.createElement('nav');
+    nav.className = 'agy-sb-nav';
+    nav.setAttribute('data-section', 'sidebar-nav');
+
+    const custBtn = doc.createElement('button');
+    custBtn.type = 'button';
+    custBtn.className = 'agy-sb-nav-btn';
+    custBtn.setAttribute('data-nav-item', 'customizations');
+    custBtn.textContent = '插件';
+
+    const autoBtn = doc.createElement('button');
+    autoBtn.type = 'button';
+    autoBtn.className = 'agy-sb-nav-btn';
+    autoBtn.setAttribute('data-nav-item', 'automations');
+    autoBtn.textContent = '自动化';
+
+    nav.appendChild(custBtn);
+    nav.appendChild(autoBtn);
+    sr.appendChild(nav);
+    return { root, sr, nav, custBtn, autoBtn };
+  };
+
+  try {
+    const { port: bridgePort } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort, hostToken: harness.bridge.hostToken });
+    await harness.updatePluginSettings('agy-daddy.design', { port, openMode: 'sidebar', prewarmOnStartup: false });
+
+    // Pre-mount #agy-sidebar-enhanced-root with Plugins & Automations nav section
+    const pre = buildSidebarEnhancedDom(harness.mockDoc);
+    harness.mockDoc.body.appendChild(pre.root);
+
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, {
+      trustLevel: 'T1',
+      grantedPermissions: ['dom:read', 'dom:write', 'rpc:read', 'fs:user-files', 'net:listen', 'process:spawn']
+    });
+    await new Promise((r) => setTimeout(r, 30));
+
+    let designBtn = pre.sr.querySelector('#agy-design-sidebar-nav-btn');
+    let navStyle = pre.sr.querySelector('#agy-design-sidebar-nav-style');
+    assert.ok(designBtn, 'Design nav button must mount inside #agy-sidebar-enhanced-root nav.agy-sb-nav');
+    assert.ok(navStyle, 'Spinner keyframes style must mount inside #agy-sidebar-enhanced-root shadowRoot');
+    assert.equal(designBtn.className, 'agy-sb-nav-btn');
+    assert.equal(pre.nav.children[pre.nav.children.length - 1], designBtn, 'Design button must append after Plugins & Automations');
+    assert.equal(designBtn.querySelector('.agy-sb-label').textContent, '设计工作台');
+    assert.equal(designBtn.getAttribute('aria-label'), '设计工作台');
+    assert.equal(designBtn.getAttribute('title'), '打开 Agy Design Studio 设计工作台');
+    assert.equal(designBtn.getAttribute('data-active'), 'false');
+
+    // Click to open workbench
+    const hostEl = harness.mockDoc.getElementById('agy-daddy-host');
+    designBtn.click();
+    const wb = hostEl.shadowRoot.querySelector('#agy-design-workbench');
+    assert.ok(wb);
+    assert.equal(wb.getAttribute('data-hidden'), 'false');
+    assert.equal(designBtn.getAttribute('data-active'), 'true');
+
+    // Wait for iframe mount
+    let iframe = null;
+    for (let i = 0; i < 30; i++) {
+      iframe = wb.querySelector('iframe.agy-design-iframe');
+      if (iframe) break;
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    assert.ok(iframe, 'Workbench iframe must mount after clicking left sidebar nav button');
+    assert.equal(designBtn.getAttribute('data-active'), 'true');
+    assert.equal(designBtn.getAttribute('title'), '收起 Agy Design Studio 设计工作台');
+
+    // Click again to toggle closed
+    designBtn.click();
+    assert.equal(wb.getAttribute('data-hidden'), 'true');
+    assert.equal(designBtn.getAttribute('data-active'), 'false');
+
+    // Locale update propagates to button label, aria-label, title
+    setStickyLocale('state:host.locale@1', { bcp47: 'en', locale: 'en', lang: 'en' });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(designBtn.querySelector('.agy-sb-label').textContent, 'Design Studio');
+    assert.equal(designBtn.getAttribute('aria-label'), 'Design Studio');
+    assert.equal(designBtn.getAttribute('title'), 'Open Agy Design Studio');
+
+    // Hot settings toggle removes and restores cleanly without duplicates
+    await harness.updatePluginSettings('agy-daddy.design', { showLeftSidebarEntry: false });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(pre.sr.querySelector('#agy-design-sidebar-nav-btn'), null);
+    assert.equal(pre.sr.querySelector('#agy-design-sidebar-nav-style'), null);
+
+    await harness.updatePluginSettings('agy-daddy.design', { showLeftSidebarEntry: true });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(pre.sr.querySelectorAll('#agy-design-sidebar-nav-btn').length, 1);
+    assert.equal(pre.sr.querySelectorAll('#agy-design-sidebar-nav-style').length, 1);
+
+    // Unload & verify clean removal while preserving native Plugins & Automations buttons
+    await harness.unloadPlugin('agy-daddy.design');
+    assert.equal(pre.sr.querySelector('#agy-design-sidebar-nav-btn'), null);
+    assert.equal(pre.sr.querySelector('#agy-design-sidebar-nav-style'), null);
+    assert.ok(pre.nav.querySelector('[data-nav-item="customizations"]'));
+    assert.ok(pre.nav.querySelector('[data-nav-item="automations"]'));
+    harness.assertCleanDispose('agy-daddy.design');
+
+    // Late-mount & shadowRoot rebuild scenario
+    pre.root.remove();
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, {
+      trustLevel: 'T1',
+      grantedPermissions: ['dom:read', 'dom:write', 'rpc:read', 'fs:user-files', 'net:listen', 'process:spawn']
+    });
+    await new Promise((r) => setTimeout(r, 30));
+
+    const late = buildSidebarEnhancedDom(harness.mockDoc);
+    harness.mockDoc.body.appendChild(late.root);
+    emitXworldEvent('agy-daddy.sidebar', 'host:dom-mutated@1', { structural: true });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(late.sr.querySelectorAll('#agy-design-sidebar-nav-btn').length, 1);
+
+    // Simulate sidebar clearing & rebuilding shadowRoot
+    late.sr.textContent = '';
+    const rebuiltNav = harness.mockDoc.createElement('nav');
+    rebuiltNav.className = 'agy-sb-nav';
+    rebuiltNav.setAttribute('data-section', 'sidebar-nav');
+    const rebuiltCust = harness.mockDoc.createElement('button');
+    rebuiltCust.setAttribute('data-nav-item', 'customizations');
+    rebuiltCust.textContent = '插件';
+    rebuiltNav.appendChild(rebuiltCust);
+    late.sr.appendChild(rebuiltNav);
+    emitXworldEvent('agy-daddy.sidebar', 'sidebar:view-mode-changed@1', { viewMode: 'enhanced' });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(late.sr.querySelectorAll('#agy-design-sidebar-nav-btn').length, 1);
+    assert.equal(late.sr.querySelectorAll('#agy-design-sidebar-nav-style').length, 1);
+
+    await harness.unloadPlugin('agy-daddy.design');
+    assert.equal(late.sr.querySelector('#agy-design-sidebar-nav-btn'), null);
+    assert.equal(late.sr.querySelector('#agy-design-sidebar-nav-style'), null);
+    assert.ok(rebuiltNav.querySelector('[data-nav-item="customizations"]'));
+    harness.assertCleanDispose('agy-daddy.design');
+  } finally {
+    await harness.cleanup();
+    fs.rmSync(tempWs, { recursive: true, force: true });
+  }
+});
