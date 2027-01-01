@@ -96,7 +96,7 @@ async function probeDaemonTypesAccessDenied(info) {
     });
     if (resp.ok) return false;
     const json = await resp.json().catch(() => null);
-    return json?.code === 'ERR_ACCESS_DENIED';
+    return Boolean(json && typeof json === 'object' && 'code' in json && json.code === 'ERR_ACCESS_DENIED');
   } catch {
     return false;
   }
