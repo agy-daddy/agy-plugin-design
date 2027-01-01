@@ -450,13 +450,18 @@ async function activate(host, options = {}) {
 
       // 2. Spawn controlled gallery-server.mjs child process
       const serverEntry = options.galleryServerPath || galleryServerPath;
+      const designHome = resolveDesignHome();
       const env = {
         ...process.env,
         AGY_DESIGN_PORT: String(targetPort),
-        AGY_DESIGN_HOME: resolveDesignHome(),
+        AGY_DESIGN_HOME: designHome,
         AGY_DESIGN_STATE_FILE: resolveStateFile(),
         AGY_DESIGN_PERM_FINGERPRINT: expectedPermissionFingerprint,
         AGY_HOST_LOCALE: currentHostLocale,
+        OPEN_ARTIFACTS_HOME: designHome,
+        OPEN_ARTIFACTS_HOME_WORKSPACE: process.env.OPEN_ARTIFACTS_HOME_WORKSPACE || path.join(designHome, 'home-workspace'),
+        OPEN_ARTIFACTS_USER_TYPES: process.env.OPEN_ARTIFACTS_USER_TYPES || path.join(designHome, 'user-types'),
+        OPEN_ARTIFACTS_RUNTIME_UPDATE: process.env.OPEN_ARTIFACTS_RUNTIME_UPDATE || 'off',
         ...(currentHostScheme ? { AGY_HOST_SCHEME: currentHostScheme } : {})
       };
 
