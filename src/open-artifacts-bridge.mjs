@@ -34,6 +34,74 @@ function readJsonQuiet(filePath) {
   }
 }
 
+function writeJsonAtomic(filePath, data) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+  fs.renameSync(tmp, filePath);
+}
+
+/**
+ * Keep Open Artifacts default homeWorkspace / user type root / runtime update policy
+ * strictly inside the authorized plugin data directory so Node --permission never
+ * hits ERR_ACCESS_DENIED on ~/OpenArtifacts, ~/.agents/artifact-types, or /Library.
+ */
+export function ensureSandboxSafeOpenArtifactsConfig(home, envObj = process.env) {
+  if (!home) return { homeWorkspace: '', userTypes: '' };
+  const targetEnv = envObj && typeof envObj === 'object' ? envObj : process.env;
+  const homeWorkspace = String(targetEnv.OPEN_ARTIFACTS_HOME_WORKSPACE || '').trim() || path.join(home, 'home-workspace');
+  const userTypes = String(targetEnv.OPEN_ARTIFACTS_USER_TYPES || '').trim() || path.join(home, 'user-types');
+
+  if (!targetEnv.OPEN_ARTIFACTS_HOME_WORKSPACE) targetEnv.OPEN_ARTIFACTS_HOME_WORKSPACE = homeWorkspace;
+  if (!targetEnv.OPEN_ARTIFACTS_USER_TYPES) targetEnv.OPEN_ARTIFACTS_USER_TYPES = userTypes;
+  if (!targetEnv.OPEN_ARTIFACTS_RUNTIME_UPDATE) targetEnv.OPEN_ARTIFACTS_RUNTIME_UPDATE = 'off';
+
+  if (canAccessFs(home, 'write')) {
+    try { fs.mkdirSync(homeWorkspace, { recursive: true }); } catch {}
+    try { fs.mkdirSync(userTypes, { recursive: true }); } catch {}
+    const settingsPath = path.join(home, 'settings.json');
+    const saved = readJsonQuiet(settingsPath);
+    const next = saved && typeof saved === 'object' && !Array.isArray(saved) ? { ...saved } : {};
+    let dirty = false;
+
+    const existingHomeWs = typeof next.homeWorkspace === 'string' ? next.homeWorkspace.trim() : '';
+    if (!existingHomeWs || existingHomeWs.startsWith('~') || !canAccessFs(existingHomeWs, 'read')) {
+      next.homeWorkspace = homeWorkspace;
+      dirty = true;
+    }
+
+    const existingTypeRoots = next.typeRoots && typeof next.typeRoots === 'object' && !Array.isArray(next.typeRoots)
+      ? { ...next.typeRoots }
+      : {};
+    const existingUserTypes = typeof existingTypeRoots.user === 'string' ? existingTypeRoots.user.trim() : '';
+    if (!existingUserTypes || existingUserTypes.startsWith('~') || !canAccessFs(existingUserTypes, 'read')) {
+      existingTypeRoots.user = userTypes;
+      next.typeRoots = existingTypeRoots;
+      dirty = true;
+    }
+
+    if (dirty) {
+      try { writeJsonAtomic(settingsPath, next); } catch {}
+    }
+  }
+
+  return { homeWorkspace, userTypes };
+}
+
+async function probeDaemonTypesAccessDenied(info) {
+  if (!info?.url) return false;
+  try {
+    const resp = await fetch(`${String(info.url).replace(/\/+$/, '')}/api/open-artifacts.types`, {
+      signal: AbortSignal.timeout(700)
+    });
+    if (resp.ok) return false;
+    const json = await resp.json().catch(() => null);
+    return json?.code === 'ERR_ACCESS_DENIED';
+  } catch {
+    return false;
+  }
+}
+
 export function scanLegacyDesignProjects(workspaceRoot) {
   if (!workspaceRoot || !canAccessFs(workspaceRoot, 'read')) return [];
   const out = [];
@@ -148,9 +216,15 @@ export function createOpenArtifactsBridge(options = {}) {
     connectPromise = (async () => {
       const home = getHome();
       const manifest = readRuntimeManifest(options.manifestPath);
+      ensureSandboxSafeOpenArtifactsConfig(home, options.env || process.env);
 
       // 1. Check if a daemon is already running (e.g. fake daemon in tests or existing shared daemon)
       let running = await probeDaemonQuick();
+      if (running && await probeDaemonTypesAccessDenied(running)) {
+        try { await stopDaemon({ home }); } catch {}
+        running = null;
+        daemonInfo = null;
+      }
       let runtime = null;
 
       if (!running) {

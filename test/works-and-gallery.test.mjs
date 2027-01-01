@@ -20,7 +20,7 @@ import {
   ensureRuntime,
   resetRuntimeStatusForTest
 } from '../src/runtime-manager.mjs';
-import { createOpenArtifactsBridge } from '../src/open-artifacts-bridge.mjs';
+import { createOpenArtifactsBridge, ensureSandboxSafeOpenArtifactsConfig } from '../src/open-artifacts-bridge.mjs';
 import { createGalleryServer } from '../src/gallery-server.mjs';
 import { startFakeDaemon } from './vendor/harness-testing.mjs';
 
@@ -270,6 +270,46 @@ test('Open Artifacts bridge + Host Shell server integrate end-to-end with startF
   } finally {
     await shell.close();
     await fake.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('ensureSandboxSafeOpenArtifactsConfig keeps Open Artifacts paths inside plugin home and preserves settings', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-oa-sandbox-cfg-'));
+  const home = path.join(tmp, 'oa-home');
+  fs.mkdirSync(home, { recursive: true });
+  const settingsPath = path.join(home, 'settings.json');
+  fs.writeFileSync(settingsPath, JSON.stringify({ statistics: false }, null, 2));
+
+  try {
+    const env = {};
+    const out = ensureSandboxSafeOpenArtifactsConfig(home, env);
+    assert.equal(out.homeWorkspace, path.join(home, 'home-workspace'));
+    assert.equal(out.userTypes, path.join(home, 'user-types'));
+    assert.equal(env.OPEN_ARTIFACTS_HOME_WORKSPACE, out.homeWorkspace);
+    assert.equal(env.OPEN_ARTIFACTS_USER_TYPES, out.userTypes);
+    assert.equal(env.OPEN_ARTIFACTS_RUNTIME_UPDATE, 'off');
+    assert.equal(fs.existsSync(out.homeWorkspace), true);
+    assert.equal(fs.existsSync(out.userTypes), true);
+
+    const saved = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    assert.equal(saved.statistics, false);
+    assert.equal(saved.homeWorkspace, out.homeWorkspace);
+    assert.equal(saved.typeRoots.user, out.userTypes);
+
+    // Existing tilde paths should be replaced with sandbox-safe paths inside home
+    fs.writeFileSync(settingsPath, JSON.stringify({
+      statistics: false,
+      homeWorkspace: '~/OpenArtifacts',
+      typeRoots: { user: '~/.agents/artifact-types', extra: [] }
+    }, null, 2));
+    ensureSandboxSafeOpenArtifactsConfig(home, {});
+    const updated = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    assert.equal(updated.statistics, false);
+    assert.equal(updated.homeWorkspace, out.homeWorkspace);
+    assert.equal(updated.typeRoots.user, out.userTypes);
+    assert.deepEqual(updated.typeRoots.extra, []);
+  } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
